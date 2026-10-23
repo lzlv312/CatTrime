@@ -55,10 +55,6 @@ class RimeDispatcher(
         }
 
         override fun toString(): String = "WrappedRunnable[${name ?: hashCode()}]"
-
-        companion object {
-            val Empty = WrappedRunnable({}, "Empty")
-        }
     }
 
     companion object {
@@ -109,7 +105,8 @@ class RimeDispatcher(
         Timber.i("RimeDispatcher stop()")
         return if (isRunning.compareAndSet(true, false)) {
             runBlocking {
-                queue.offer(WrappedRunnable.Empty)
+                // 每次现建，时间戳即入队时间；用单例会沿用类加载时刻，产生虚假的等待告警
+                queue.offer(WrappedRunnable({}, "Empty"))
                 mutex.withLock {
                     val rest = mutableListOf<WrappedRunnable>()
                     queue.drainTo(rest)

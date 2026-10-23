@@ -13,12 +13,13 @@ import com.google.android.flexbox.FlexboxLayoutManager
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.FontManager
 import com.osfans.trime.data.theme.Theme
+import com.osfans.trime.ime.core.VisualCenterTextView
 import com.osfans.trime.ime.keyboard.GestureFrame
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
-import splitties.views.dsl.core.textView
+import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
 import splitties.views.gravityCenter
 import splitties.views.setPaddingDp
@@ -27,7 +28,7 @@ class SegmentUi(override val ctx: Context, theme: Theme) : Ui {
     private val spacing = ctx.dp(4)
 
     val textView =
-        textView {
+        view(::VisualCenterTextView) {
             textSize = 16f
             isSingleLine = true
             typeface = FontManager.getTypeface("key_font")

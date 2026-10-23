@@ -45,12 +45,14 @@ constructor(
     }
 
     var scaleMode = Mode.None
+    var centerVisualBounds = false
 
     private lateinit var text: CharSequence
 
     private var needsMeasureText = true
     private val fontMetrics = Paint.FontMetrics()
     private val textBounds = Rect()
+    private val visualBounds = Rect()
 
     private var needsCalculateTransform = true
     private var translateY = 0.0f
@@ -88,10 +90,11 @@ constructor(
         val height = ceil(fontMetrics.bottom - fontMetrics.top + paddingTop + paddingBottom).toInt()
         val maxHeight = if (maxHeight >= 0) maxHeight else Int.MAX_VALUE
         val maxWidth = if (maxWidth >= 0) maxWidth else Int.MAX_VALUE
-        setMeasuredDimension(
-            measure(widthMode, widthSize, min(max(width, minimumWidth), maxWidth)),
-            measure(heightMode, heightSize, min(max(height, minimumHeight), maxHeight)),
-        )
+        val measuredWidth = measure(widthMode, widthSize, min(max(width, minimumWidth), maxWidth))
+        val measuredHeight = measure(heightMode, heightSize, min(max(height, minimumHeight), maxHeight))
+        setMeasuredDimension(measuredWidth, measuredHeight)
+        calculateTransform(measuredWidth, measuredHeight)
+        needsCalculateTransform = false
     }
 
     private fun measure(
@@ -108,6 +111,9 @@ constructor(
         if (needsMeasureText) {
             val paint = paint
             paint.getFontMetrics(fontMetrics)
+            if (centerVisualBounds) {
+                paint.getTextBounds(text, 0, text.length, visualBounds)
+            }
             val codePointCount = Character.codePointCount(text, 0, text.length)
             if (codePointCount == 1) {
                 // use actual text bounds when there is only one "character",
@@ -205,9 +211,14 @@ constructor(
             textScaleX = 1.0f
             textScaleY = 1.0f
         }
-        val fontHeight = (fontMetrics.descent - fontMetrics.ascent) * textScaleY
-        val fontOffsetY = fontMetrics.ascent * textScaleY
-        translateY = (contentHeight.toFloat() - fontHeight) / 2.0f - fontOffsetY + paddingTop
+        val textCenterY =
+            if (centerVisualBounds) {
+                // 测高仍保留 top/bottom；绘制只把实际墨迹中心移回内容中心。
+                (visualBounds.top + visualBounds.bottom) / 2f
+            } else {
+                (fontMetrics.ascent + fontMetrics.descent) / 2f
+            }
+        translateY = paddingTop + contentHeight / 2f - textCenterY * textScaleY
     }
 
     private fun calculateTranslateX(
@@ -243,6 +254,7 @@ constructor(
     override fun getTextScaleX(): Float = textScaleX
 
     override fun getBaseline(): Int {
+        if (centerVisualBounds) return translateY.roundToInt()
         val baseline = -fontMetrics.top * textScaleY
         // Prevent NaN or Infinity from causing crash
         return if (baseline.isNaN() || baseline.isInfinite()) {

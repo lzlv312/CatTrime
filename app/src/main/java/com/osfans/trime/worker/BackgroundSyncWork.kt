@@ -36,12 +36,15 @@ class BackgroundSyncWork(
             return Result.failure()
         }
         val rime = RimeDaemon.createSession(javaClass.name)
-        val success = rime.runOnReady { syncUserData() }
-        lastSyncTime = System.currentTimeMillis()
-        lastSyncStatus = success
-        RimeDaemon.destroySession(javaClass.name)
-
-        return if (success) Result.success() else Result.retry()
+        try {
+            val success = rime.runOnReady { syncUserData() }
+            lastSyncTime = System.currentTimeMillis()
+            lastSyncStatus = success
+            return if (success) Result.success() else Result.retry()
+        } finally {
+            // 异常/取消路径同样要释放会话，否则 session 与引擎会一直留在进程里
+            RimeDaemon.destroySession(javaClass.name)
+        }
     }
 
     companion object {

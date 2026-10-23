@@ -37,6 +37,9 @@ interface RimeSession {
     /** Cached schema of the current session. Never blocks. */
     val schema: RimeSchema
 
+    /** 重建窗口内键盘重新 attach 时，用键盘的约定覆盖重建前的实时快照。 */
+    fun overridePendingAsciiMode(mode: Boolean)
+
     /**
      * Run an operation immediately
      * The suspended [block] will be executed in caller's thread.

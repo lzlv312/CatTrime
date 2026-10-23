@@ -120,15 +120,18 @@ class Key(
         src: TextKeyboard.TextKey.() -> String,
         fallback: String,
     ) = selfConfig?.takeIf { useThemedKeyColors }?.let {
-        if (src(it).isEmpty()) null else ColorManager.getDrawable(src(it))
-    } ?: ColorManager.getDrawable(fallback)
+        if (src(it).isEmpty()) null else getDrawable(src(it))
+    } ?: getDrawable(fallback)
+
+    /** Resolves a background image for this key's own drawing size. */
+    private fun getDrawable(key: String): Drawable? = ColorManager.getDrawable(key, width, height)
 
     private val keyBackground by lazy { getDrawable({ keyBackColor }, "key_back_color") }
-    private val offKeyBackground by lazy { ColorManager.getDrawable("off_key_back_color") ?: keyBackground }
-    private val onKeyBackground by lazy { ColorManager.getDrawable("on_key_back_color") ?: keyBackground }
+    private val offKeyBackground by lazy { getDrawable("off_key_back_color") ?: keyBackground }
+    private val onKeyBackground by lazy { getDrawable("on_key_back_color") ?: keyBackground }
     private val hlKeyBackground by lazy { getDrawable({ hlKeyBackColor }, "hilited_key_back_color") }
-    private val hlOffKeyBackground by lazy { ColorManager.getDrawable("hilited_off_key_back_color") ?: hlKeyBackground }
-    private val hlOnKeyBackground by lazy { ColorManager.getDrawable("hilited_on_key_back_color") ?: hlKeyBackground }
+    private val hlOffKeyBackground by lazy { getDrawable("hilited_off_key_back_color") ?: hlKeyBackground }
+    private val hlOnKeyBackground by lazy { getDrawable("hilited_on_key_back_color") ?: hlKeyBackground }
 
     private val keyBorderColor by lazy { getColor({ keyBorderColor }, "key_border_color") }
     private val offKeyBorderColor by lazy { getColor("off_key_border_color", keyBorderColor) }
@@ -154,7 +157,8 @@ class Key(
         if (selfConfig != null) {
             val hasStateDependentBehavior = selfConfig.behaviors.keys.any { it < KeyBehavior.COMBO }
             if (hasStateDependentBehavior) parent.appearanceStateKeys.add(this)
-            sendBindings = selfConfig.sendBindings || hasStateDependentBehavior
+            // 显式 send_bindings: false 必须生效，不能因存在 composing/paging/has_menu 而被强制改写
+            sendBindings = selfConfig.sendBindings
         } else {
             sendBindings = true
         }
@@ -234,12 +238,6 @@ class Key(
 
     val isShift: Boolean
         get() = this.code == KeyEvent.KEYCODE_SHIFT_LEFT || this.code == KeyEvent.KEYCODE_SHIFT_RIGHT
-
-    /**
-     * @param behavior 同文按键模式（点击/长按/滑动）
-     * @return
-     */
-    fun sendBindings(behavior: KeyBehavior): Boolean = keyActions[behavior]?.takeIf { behavior != KeyBehavior.CLICK } != null || checkKeyAction(sendBindings) != null
 
     private val keyAction: KeyAction?
         get() = checkKeyAction() ?: click
