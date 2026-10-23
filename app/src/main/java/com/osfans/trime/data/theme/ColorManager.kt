@@ -9,6 +9,7 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.NinePatch
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
@@ -27,8 +28,12 @@ import com.osfans.trime.util.NinePatchBitmapFactory
 import com.osfans.trime.util.WeakHashSet
 import com.osfans.trime.util.isNightMode
 import timber.log.Timber
+import java.io.File
 
 object ColorManager {
+    /** Lower bound for [bitmapCache] in KiB, so the background still fits on small heaps. */
+    private const val MIN_BITMAP_CACHE_SIZE = 8 * 1024
+
     private lateinit var theme: Theme
     private val prefs = ThemeManager.prefs
     private var normalModeColor by prefs.normalModeColor
@@ -98,6 +103,8 @@ object ColorManager {
             "shadow_color" to "border_color",
             "root_background" to "back_color",
             "candidate_background" to "back_color",
+            "candidate_panel_background" to "candidate_background",
+            "candidate_window_background" to "text_back_color",
             "keyboard_back_color" to "border_color",
             "keyboard_background" to "keyboard_back_color",
             "liquid_keyboard_background" to "keyboard_back_color",
@@ -115,6 +122,27 @@ object ColorManager {
      */
     val isDynamicSchemeActive: Boolean
         get() = this::_activeColorScheme.isInitialized && _activeColorScheme.id == DynamicColorScheme.ID
+
+    /**
+     * Whether the active colour scheme is the dark one of its day/night pair.
+     *
+     * The pair relation is the one [evaluateActiveColorScheme] already works with: a scheme that
+     * carries `dark_scheme` is the light variant, one that carries `light_scheme` is the dark
+     * variant. A scheme carrying both (or neither) is not a variant itself, so the system flag
+     * decides, which is also what happens for the dynamic scheme.
+     */
+    val isDarkSchemeActive: Boolean
+        get() {
+            if (!this::_activeColorScheme.isInitialized) return isNightMode
+            val links = _activeColorScheme.colors
+            val hasLight = !links["light_scheme"].isNullOrEmpty()
+            val hasDark = !links["dark_scheme"].isNullOrEmpty()
+            return when {
+                hasLight && !hasDark -> true
+                hasDark && !hasLight -> false
+                else -> isNightMode
+            }
+        }
 
     /**
      * Everything the user can pick between: the theme's presets plus the built-in system dynamic
@@ -178,8 +206,10 @@ object ColorManager {
         isNightMode = configuration.isNightMode()
         activeColorScheme = evaluateActiveColorScheme()
 
+        // Entries are decoded at their drawn size now, so a smaller cap is
+        // enough; the floor keeps the background from being evicted on small heaps.
         val maxMemory = Runtime.getRuntime().maxMemory() / 1024
-        val cacheSize = maxMemory / 8
+        val cacheSize = maxOf(maxMemory / 16, MIN_BITMAP_CACHE_SIZE.toLong())
         bitmapCache =
             object : LruCache<String, Bitmap>(cacheSize.toInt()) {
                 override fun sizeOf(
@@ -255,14 +285,18 @@ object ColorManager {
         return color
     }
 
-    private fun resolveDrawable(key: String): Drawable? {
+    private fun resolveDrawable(
+        key: String,
+        targetWidth: Int = 0,
+        targetHeight: Int = 0,
+    ): Drawable? {
         val drawable =
             try {
                 resolveValue(key) { value ->
-                    parseDrawable(value)
+                    parseDrawable(value, targetWidth, targetHeight)
                 }
             } catch (_: IllegalArgumentException) {
-                parseDrawable(key)
+                parseDrawable(key, targetWidth, targetHeight)
             }
         return drawable
     }
@@ -293,16 +327,24 @@ object ColorManager {
         }
     }
 
-    private fun parseDrawable(value: String): Drawable? {
+    private fun parseDrawable(
+        value: String,
+        targetWidth: Int = 0,
+        targetHeight: Int = 0,
+    ): Drawable? {
         if (value.isEmpty()) return null
         if (SUPPORTED_IMG_FORMATS.any { value.endsWith(it) }) {
             val path = resolveImageFilePath(value)
+            val isNinePatch = path.endsWith(".9.png")
+            // A nine-patch carries its slice geometry in the PNG itself, so it has
+            // to keep its original resolution; sampling it would break the chunks.
             val bitmap =
-                bitmapCache?.get(path)
-                    ?: BitmapFactory.decodeFile(path)?.also {
-                        bitmapCache?.put(path, it)
-                    } ?: return null
-            if (path.endsWith(".9.png")) {
+                loadBitmap(
+                    path,
+                    if (isNinePatch) 0 else targetWidth,
+                    if (isNinePatch) 0 else targetHeight,
+                ) ?: return null
+            if (isNinePatch) {
                 val chunk = bitmap.ninePatchChunk
                 return if (NinePatch.isNinePatchChunk(chunk)) {
                     // for compiled nine patch image
@@ -324,6 +366,65 @@ object ColorManager {
         }
     }
 
+    /**
+     * The decoded [path], sampled down to [targetWidth] x [targetHeight] when both
+     * are positive. The cache key includes the size, so one file used as both the
+     * background and a key background does not thrash a single entry.
+     */
+    private fun loadBitmap(
+        path: String,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Bitmap? {
+        val scaled = targetWidth > 0 && targetHeight > 0
+        val cacheKey = if (scaled) "$path@${targetWidth}x$targetHeight" else path
+        bitmapCache?.get(cacheKey)?.let { return it }
+        val file = File(path)
+        if (!file.isFile) return null
+        val bitmap =
+            if (scaled) {
+                runCatching { decodeScaledBitmap(file, targetWidth, targetHeight) }.getOrNull()
+            } else {
+                BitmapFactory.decodeFile(path)
+            }
+        if (bitmap == null) return null
+        bitmapCache?.put(cacheKey, bitmap)
+        return bitmap
+    }
+
+    /** Decodes [file] so that it still covers the target, matching `CENTER_CROP`; never upscales. */
+    private fun decodeScaledBitmap(
+        file: File,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val srcWidth = bounds.outWidth
+        val srcHeight = bounds.outHeight
+        if (srcWidth <= 0 || srcHeight <= 0) return null
+        val (width, height) = BitmapSampling.coverSize(srcWidth, srcHeight, targetWidth, targetHeight)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                decoder.setTargetSize(width, height)
+            }
+        } else {
+            val options =
+                BitmapFactory.Options().apply {
+                    inSampleSize =
+                        BitmapSampling.calculateSampleSize(srcWidth, srcHeight, targetWidth, targetHeight)
+                }
+            val sampled = BitmapFactory.decodeFile(file.path, options) ?: return null
+            if (sampled.width == width && sampled.height == height) {
+                sampled
+            } else {
+                Bitmap.createScaledBitmap(sampled, width, height, true).also { scaled ->
+                    if (scaled !== sampled) sampled.recycle()
+                }
+            }
+        }
+    }
+
     private fun resolveImageFilePath(value: String): String {
         val default = DataManager.userDataDir.resolve("backgrounds/$backgroundFolder/$value")
         if (!default.exists()) {
@@ -336,7 +437,15 @@ object ColorManager {
     @ColorInt
     fun getColor(key: String): Int = resolveColor(key)
 
-    fun getDrawable(key: String): Drawable? = resolveDrawable(key)
+    /**
+     * Resolves [key], decoding an image asset at [targetWidth] x [targetHeight]
+     * when the caller knows the size it will be drawn at.
+     */
+    fun getDrawable(
+        key: String,
+        targetWidth: Int = 0,
+        targetHeight: Int = 0,
+    ): Drawable? = resolveDrawable(key, targetWidth, targetHeight)
 
     fun getDecorDrawable(
         colorKey: String,

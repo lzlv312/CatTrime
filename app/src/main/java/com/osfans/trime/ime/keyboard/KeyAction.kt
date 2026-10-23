@@ -150,7 +150,9 @@ class KeyAction(
 
     fun getText(keyboard: Keyboard): String = if (text.isNotEmpty()) {
         adjustCase(text, keyboard)
-    } else if (keyboard.isShifted && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z && modifier == 0) {
+    } else if (keyboard.isOnlyShiftOn && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z && modifier == 0) {
+        // 仅 Shift 单独生效时才走“大写文本”路径；Shift+Ctrl/Alt 等组合必须交给
+        // handleDefaultKeyAction 组合成按键事件，否则其它修饰键会被这条分支吞掉。
         if (rime.status.isAsciiMode) "" else adjustCase(label, keyboard)
     } else {
         text

@@ -214,7 +214,8 @@ constructor(
         inputType = InputType.TYPE_CLASS_TEXT
         minimumHeight = dp(48)
         textSize = 16f
-        setPadding(dp(14))
+        // 右侧预留清空按钮(40dp+4dp 边距)及间隙，避免长文本压到按钮下
+        setPaddingRelative(dp(14), dp(14), dp(48), dp(14))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         }
