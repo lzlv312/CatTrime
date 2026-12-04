@@ -217,6 +217,8 @@
     <string name="hide_key_symbol">隱藏按鍵符號</string>
     <string name="hide_key_hint">隱藏按鍵註解</string>
     <string name="one_hand_mode">單手鍵盤模式（豎屏）</string>
+    <string name="switch_items">開關項</string>
+    <string name="tools_panel">工具頁</string>
     <string name="navbar_bkg_none">無背景</string>
     <string name="navbar_bkg_color_only">跟隨鍵盤背景色</string>
     <string name="navbar_bkg_full">鍵盤背景圖片</string>
