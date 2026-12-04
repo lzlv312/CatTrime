@@ -877,6 +877,25 @@ preset_color_schemes:
     text_color: 0xffcd8c52
 #--------配色结束----------------#
 
+# 工具面板自定义，由menu_keyboard指令打开（*）
+menu_keyboard:
+  tab: 0 # 初始面板：0方案开关，1工具面板
+  fonts: [iconfont.ttf] # 自定义字体列表，两个面板均有效
+  items:
+    - Theme_settings
+    - Color_settings
+    - label: '方案'
+      action: Menu
+    - RestartRime
+    - hide_input_bar
+    - candidates_window_mode
+    - floating_keyboard_mode
+    - label: '单手模式' # 可省略，预设键是双态开关时，会覆盖states的label切换，不写时跟随预设键的label或states状态
+      # icons: ['日间.png', '夜间.png'] # 可省略，单状态日夜两配色图标，包括文字在内整体替换，只写一个时日夜通用，不写时图标文本位跟随预设键的label或states状态
+      action: one_hand_switch # 要执行的动作，只有该项时可省略action直接写预设键名
+      auto_close: false # 点击后自动关闭工具面板，默认true，预设键是无状态的，无法自动判定是否需要停留
+    - reload_theme
+
 # 液态键盘，文字大小颜色背景等跟随主键盘定义
 liquid_keyboard:
   author: "tumuyan"
@@ -4062,6 +4081,7 @@ preset_keys:
   Schema_switch: {label: 下一方案, functional: false, send: Control+Shift+1}
   Schema_Eng: {label: En, functional: true, send: Control+Shift+0}
   Theme_settings: {label: 主题, send: SETTINGS, option: "theme"}
+  Color_settings: { label: 配色, send: SETTINGS, option: "color" }
   Color_switch: {label: 配色, functional: false, send: PROG_RED}
   Help: {label: 说明, send: HELP}
   Info: {label: 关于, send: INFO}
@@ -4093,6 +4113,7 @@ preset_keys:
   Shift_L2: {label: 选择, preview: '⇪', functional: false, send: Shift_L}
 
   RestartRime: {label: 重启, send: FUNCTION, command: apply, option: "RESTART_RIME"}
+  reload_theme: { label: 刷新主题, send: FUNCTION, command: set_theme }
 
   # 22自定义功能键
   Keyboard_fbjzj: {label: 助记, functional: false, send: Eisu_toggle, select: fbjzj}

@@ -217,6 +217,8 @@
     <string name="hide_key_symbol">Hide key symbol</string>
     <string name="hide_key_hint">Hide key hint</string>
     <string name="one_hand_mode">One hand mode (portrait)</string>
+    <string name="switch_items">Switch items</string>
+    <string name="tools_panel">Tools panel</string>
     <string name="navbar_bkg_none">No background</string>
     <string name="navbar_bkg_color_only">Follow keyboard color</string>
     <string name="navbar_bkg_full">Keyboard background image</string>
