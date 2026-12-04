@@ -15,20 +15,25 @@ import com.osfans.trime.R
 import com.osfans.trime.core.KeyModifiers
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeKeyEvent
+import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.KeyActionManager
+import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
+import com.osfans.trime.ime.candidates.popup.PopupCandidatesMode
 import com.osfans.trime.ime.clipboard.ClipboardWindow
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dependency.InputDependencyManager
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
+import com.osfans.trime.ime.keyboard.KeyboardPrefs.isFloatingEffective
 import com.osfans.trime.ime.switches.SwitchOptionWindow
 import com.osfans.trime.ime.symbol.LiquidData
 import com.osfans.trime.ime.symbol.LiquidWindow
 import com.osfans.trime.ime.window.BoardWindowManager
+import com.osfans.trime.ui.common.withMaterialTheme
 import com.osfans.trime.ui.main.settings.ColorPickerDialog
 import com.osfans.trime.ui.main.settings.SoundEffectPickerDialog
 import com.osfans.trime.ui.main.settings.ThemePickerDialog
@@ -38,8 +43,11 @@ import com.osfans.trime.util.buildIntentFromAction
 import com.osfans.trime.util.buildIntentFromArgument
 import com.osfans.trime.util.customFormatDateTime
 import com.osfans.trime.util.isAsciiPrintable
+import com.osfans.trime.util.isLandscape
 import com.osfans.trime.util.toast
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.kodein.di.instance
 import splitties.systemservices.clipboardManager
 import splitties.systemservices.inputMethodManager
@@ -56,6 +64,7 @@ class CommonKeyboardActionListener {
     private val liquidWindow: LiquidWindow by di.instance()
 
     private val prefs = AppPrefs.defaultInstance()
+    private val theme: Theme by di.instance()
 
     private fun showDialog(dialog: suspend (RimeApi) -> Dialog) {
         rime.launchOnReady { api ->
@@ -67,7 +76,7 @@ class CommonKeyboardActionListener {
 
     private fun showThemePicker() {
         showDialog { api ->
-            ThemePickerDialog.build(service.lifecycleScope, context) {
+            ThemePickerDialog.build(service.lifecycleScope, context.withMaterialTheme()) {
                 api.commitComposition()
             }
         }
@@ -75,7 +84,7 @@ class CommonKeyboardActionListener {
 
     private fun showColorPicker() {
         showDialog { api ->
-            ColorPickerDialog.build(service.lifecycleScope, context) {
+            ColorPickerDialog.build(service.lifecycleScope, context.withMaterialTheme()) {
                 api.commitComposition()
             }
         }
@@ -83,13 +92,13 @@ class CommonKeyboardActionListener {
 
     private fun showSoundEffectPicker() {
         showDialog {
-            SoundEffectPickerDialog.build(service.lifecycleScope, context)
+            SoundEffectPickerDialog.build(service.lifecycleScope, context.withMaterialTheme())
         }
     }
 
     private fun showEnabledSchemaPicker() {
         showDialog { api ->
-            EnabledSchemaPickerDialog.build(api, service.lifecycleScope, context) {
+            EnabledSchemaPickerDialog.build(api, service.lifecycleScope, context.withMaterialTheme()) {
                 setNegativeButton(R.string.enable_schemata) { _, _ ->
                     AppUtils.launchMainToSchemaList(context)
                 }
@@ -153,9 +162,9 @@ class CommonKeyboardActionListener {
 
                 rime.launchOnReady { api ->
                     service.lifecycleScope.launch {
-                        val isEnabled = api.getRuntimeOption(option)
                         val isComposing = api.statusCached.isComposing
-                        api.setRuntimeOption(option, !isEnabled)
+                        // 读与写必须在同一个引擎操作里：维护期的假读会把“当前是中文”当成事实去取反
+                        api.updateRuntimeOption(option) { !it } ?: return@launch
                         if (option == "ascii_mode" && isComposing) {
                             api.getRawInput().takeIf { it.isNotEmpty() }?.let {
                                 service.commitText(it)
@@ -193,6 +202,10 @@ class CommonKeyboardActionListener {
                     "select_candidate" -> handleSelectCandidate(arg)
                     "switch_hide_key_symbol" -> switchHideKeySymbol()
                     "switch_hide_key_hint" -> switchHideKeyHint()
+                    "switch_floating_keyboard" -> switchFloatingKeyboard()
+                    "switch_hide_input_bar" -> switchHideInputBar()
+                    "switch_candidates_window" -> switchCandidatesWindow()
+                    "switch_one_hand_mode" -> switchOneHandMode()
                     else -> handleIntentAction(action.command, arg)
                 }
             }
@@ -224,7 +237,7 @@ class CommonKeyboardActionListener {
             }
 
             private fun handleColorScheme(arg: String) {
-                ThemeManager.activeTheme.colorSchemes
+                ColorManager.availableColorSchemes
                     .find { it.id == arg }
                     ?.let { ColorManager.setColorScheme(it) }
             }
@@ -235,10 +248,15 @@ class CommonKeyboardActionListener {
                     ThemeManager.selectTheme(ThemeManager.prefs.selectedTheme.getValue())
                 } else {
                     // 通过主题名称查找对应的配置ID并切换主题
-                    ThemeManager.getAllThemes()
-                        .find { it.name.equals(arg, ignoreCase = true) }?.let {
-                            ThemeManager.selectTheme(it.configId)
-                        }
+                    // Listing themes parses every theme file, so keep it off the
+                    // main thread instead of doing it during key dispatch.
+                    service.lifecycleScope.launch {
+                        val item = withContext(Dispatchers.IO) {
+                            ThemeManager.getAllThemes()
+                                .find { it.name.equals(arg, ignoreCase = true) }
+                        } ?: return@launch
+                        ThemeManager.selectTheme(item.configId)
+                    }
                 }
             }
 
@@ -266,6 +284,11 @@ class CommonKeyboardActionListener {
                     "SYNC_USER_DATA" -> {
                         Timber.i("try to sync rime user data via command ...")
                         rime.launchOnReady { api -> api.syncUserData() }
+                    }
+
+                    "RESTART_RIME" -> {
+                        Timber.i("try to restart rime server via command ...")
+                        service.lifecycleScope.launch { RimeDaemon.restartRime() }
                     }
 
                     "UPDATE_CONFIG" -> {
@@ -306,6 +329,70 @@ class CommonKeyboardActionListener {
             private fun switchHideKeyHint() {
                 val preference = prefs.keyboard.hideKeyHint
                 preference.setValue(!preference.getValue())
+            }
+
+            /**
+             * 切換懸浮鍵盤。修改偏好後，由 [TrimeInputMethodService] 監聽到變更並重建輸入視圖。
+             *
+             * 可用於在隱藏工具欄後仍能切換懸浮鍵盤（別名 `_float_keyboard_mode`）：
+             * ```yaml
+             * preset_keys:
+             *   ToggleFloatingKeyboard:
+             *     label: 懸浮
+             *     command: switch_floating_keyboard
+             * ```
+             */
+            private fun switchFloatingKeyboard() {
+                val keyboardPrefs = prefs.keyboard
+                // 目标状态按「有效悬浮」判断：横屏自动悬浮也是一个来源，只看主开关会
+                // 在横屏下怎么点都关不掉（主开关翻转后自动悬浮仍然生效）。
+                val enabling = !context.isFloatingEffective()
+                if (!enabling && context.resources.configuration.isLandscape()) {
+                    keyboardPrefs.floatingKeyboardAutoLandscape.setValue(false)
+                }
+                keyboardPrefs.floatingKeyboard.setValue(enabling)
+            }
+
+            /** 切換工具欄（輸入列）的顯示與隱藏（別名 `switch_hide_tool_bar`）。 */
+            private fun switchHideInputBar() {
+                val preference = prefs.keyboard.hideInputBar
+                preference.setValue(!preference.getValue())
+            }
+
+            /**
+             * 切換候選窗口（實體鍵盤時取代軟鍵盤的那個浮動候選欄，別名 `_candidate_window_mode`）。
+             *
+             * 偏好只有「跟隨系統 / 跟隨輸入設備 / 始終顯示 / 禁用」四種取值，開關只負責在
+             * 「禁用」與「始終顯示」之間來回切換。改完必須請服務重新評估一次視圖可見性 ——
+             * 光改偏好要等到下一次 `onStartInputView` 才會生效。
+             */
+            private fun switchCandidatesWindow() {
+                val preference = prefs.candidates.mode
+                val enabled = preference.getValue() != PopupCandidatesMode.DISABLED
+                preference.setValue(
+                    if (enabled) PopupCandidatesMode.DISABLED else PopupCandidatesMode.ALWAYS_SHOW,
+                )
+                service.refreshCandidatesViewMode()
+                // 候選欄與候選窗口切換時清理當前輸入，避免殘留的候選/預編輯引發意外行為
+                rime.launchOnReady { api -> api.clearComposition() }
+            }
+
+            private fun switchOneHandMode() {
+                val preference = prefs.keyboard.oneHandMode
+                // 没有对应单侧边距的模式与禁用无区别，纳入循环只会产生无意义的切换：
+                // 左/右手模式分别依赖 keyboard_padding_right / keyboard_padding_left。
+                val ring = buildList {
+                    add(AppPrefs.Keyboard.OneHandMode.DISABLE)
+                    if (theme.generalStyle.keyboardPaddingRight > 0) {
+                        add(AppPrefs.Keyboard.OneHandMode.LEFT)
+                    }
+                    if (theme.generalStyle.keyboardPaddingLeft > 0) {
+                        add(AppPrefs.Keyboard.OneHandMode.RIGHT)
+                    }
+                }
+                if (ring.size == 1) return
+                val index = ring.indexOf(preference.getValue()).coerceAtLeast(0)
+                preference.setValue(ring[(index + 1) % ring.size])
             }
 
             private fun handleSettings(action: KeyAction) {
@@ -415,7 +502,7 @@ class CommonKeyboardActionListener {
             override fun onText(input: String) {
                 if (input.isEmpty()) return
                 Timber.d("onText: $input")
-                val status = rime.run { statusCached }
+                val status = rime.status
                 if (!input[0].isAsciiPrintable() && status.isComposing) {
                     service.postRimeJob { commitComposition() }
                 }

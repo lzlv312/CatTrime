@@ -165,6 +165,7 @@ class AppPrefs(
             const val HIDE_INPUT_BAR = "hide_input_bar"
             const val HIDE_KEY_SYMBOL = "hide_key_symbol"
             const val HIDE_KEY_HINT = "hide_key_hint"
+            const val ONE_HAND_MODE = "one_hand_mode"
 
             const val SOUND_ON_KEYPRESS = "sound_on_keypress"
             const val KEY_SOUND_VOLUME = "sound_volume"
@@ -205,6 +206,12 @@ class AppPrefs(
             LANDSCAPE(R.string.landscape_only),
             WIDE(R.string.wide_or_landscape),
             ALWAYS(R.string.always),
+        }
+
+        enum class OneHandMode(override val stringRes: Int) : PreferenceDelegateEnum {
+            DISABLE(R.string.disable),
+            LEFT(R.string.left_hand),
+            RIGHT(R.string.right_hand),
         }
 
         val floatingKeyboard = switch(
@@ -285,6 +292,9 @@ class AppPrefs(
                 "dp",
                 2,
             ) { floatingSettingsEnabled() }
+
+        // 注册顺序即设置页顺序，单手模式需显示在“启用横屏模式”之上。
+        val oneHandMode = enum(R.string.one_hand_mode, ONE_HAND_MODE, OneHandMode.DISABLE)
 
         val landscapeMode = enum(R.string.enable_landscape_mode, LANDSCAPE_MODE, LandscapeMode.NEVER)
         val splitSpacePercent = int(

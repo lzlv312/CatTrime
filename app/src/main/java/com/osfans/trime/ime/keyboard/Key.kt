@@ -74,11 +74,25 @@ class Key(
     var keyPressOffsetX = 0f
     var keyPressOffsetY = 0f
 
+    /** The built-in dynamic scheme is the active one. Rebuilt together with the keyboard on scheme change. */
+    private val dynamicPalette: Boolean by lazy { ColorManager.isDynamicSchemeActive }
+
+    /**
+     * Whether a colour the theme binds to this one key still applies.
+     *
+     * Not under the dynamic scheme. That scheme paints keys by kind — see [appearanceType] — so a
+     * keyboard's `style: {key_back_color: bgn}` would have to be honoured for shift, backspace and
+     * return to keep a theme's own look, and ignoring it is what leaves every one of them reading
+     * as the same function key. The two palettes are also unrelated: `bgn` is whatever the theme
+     * chose, the scheme's colours come from the wallpaper.
+     */
+    private val useThemedKeyColors: Boolean get() = !dynamicPalette
+
     // get color from key customization or just fallback to specified color
     private fun getColor(
         src: TextKeyboard.TextKey.() -> String,
         fallback: String,
-    ): Int = selfConfig?.let {
+    ): Int = selfConfig?.takeIf { useThemedKeyColors }?.let {
         runCatching { ColorManager.getColor(src(it)) }.getOrNull()
     } ?: ColorManager.getColor(fallback)
 
@@ -88,19 +102,36 @@ class Key(
         @ColorInt default: Int,
     ): Int = runCatching { ColorManager.getColor(key) }.getOrDefault(default)
 
+    /**
+     * A colour a theme binds to this one key, or [fallback] when the theme may not have its way.
+     *
+     * Same rule as [useThemedKeyColors], for the function-key palettes that read the theme's
+     * per-key colour by name instead of through [getDrawable].
+     */
+    private fun themedKeyColor(
+        src: TextKeyboard.TextKey.() -> String,
+        fallback: Int,
+    ): Int {
+        val key = selfConfig?.takeIf { useThemedKeyColors }?.let { src(it) }
+        return if (key.isNullOrEmpty()) fallback else getColor(key, fallback)
+    }
+
     private fun getDrawable(
         src: TextKeyboard.TextKey.() -> String,
         fallback: String,
-    ) = selfConfig?.let {
-        if (src(it).isEmpty()) null else ColorManager.getDrawable(src(it))
-    } ?: ColorManager.getDrawable(fallback)
+    ) = selfConfig?.takeIf { useThemedKeyColors }?.let {
+        if (src(it).isEmpty()) null else getDrawable(src(it))
+    } ?: getDrawable(fallback)
+
+    /** Resolves a background image for this key's own drawing size. */
+    private fun getDrawable(key: String): Drawable? = ColorManager.getDrawable(key, width, height)
 
     private val keyBackground by lazy { getDrawable({ keyBackColor }, "key_back_color") }
-    private val offKeyBackground by lazy { ColorManager.getDrawable("off_key_back_color") ?: keyBackground }
-    private val onKeyBackground by lazy { ColorManager.getDrawable("on_key_back_color") ?: keyBackground }
+    private val offKeyBackground by lazy { getDrawable("off_key_back_color") ?: keyBackground }
+    private val onKeyBackground by lazy { getDrawable("on_key_back_color") ?: keyBackground }
     private val hlKeyBackground by lazy { getDrawable({ hlKeyBackColor }, "hilited_key_back_color") }
-    private val hlOffKeyBackground by lazy { ColorManager.getDrawable("hilited_off_key_back_color") ?: hlKeyBackground }
-    private val hlOnKeyBackground by lazy { ColorManager.getDrawable("hilited_on_key_back_color") ?: hlKeyBackground }
+    private val hlOffKeyBackground by lazy { getDrawable("hilited_off_key_back_color") ?: hlKeyBackground }
+    private val hlOnKeyBackground by lazy { getDrawable("hilited_on_key_back_color") ?: hlKeyBackground }
 
     private val keyBorderColor by lazy { getColor({ keyBorderColor }, "key_border_color") }
     private val offKeyBorderColor by lazy { getColor("off_key_border_color", keyBorderColor) }
@@ -126,7 +157,8 @@ class Key(
         if (selfConfig != null) {
             val hasStateDependentBehavior = selfConfig.behaviors.keys.any { it < KeyBehavior.COMBO }
             if (hasStateDependentBehavior) parent.appearanceStateKeys.add(this)
-            sendBindings = selfConfig.sendBindings || hasStateDependentBehavior
+            // 显式 send_bindings: false 必须生效，不能因存在 composing/paging/has_menu 而被强制改写
+            sendBindings = selfConfig.sendBindings
         } else {
             sendBindings = true
         }
@@ -207,12 +239,6 @@ class Key(
     val isShift: Boolean
         get() = this.code == KeyEvent.KEYCODE_SHIFT_LEFT || this.code == KeyEvent.KEYCODE_SHIFT_RIGHT
 
-    /**
-     * @param behavior 同文按键模式（点击/长按/滑动）
-     * @return
-     */
-    fun sendBindings(behavior: KeyBehavior): Boolean = keyActions[behavior]?.takeIf { behavior != KeyBehavior.CLICK } != null || checkKeyAction(sendBindings) != null
-
     private val keyAction: KeyAction?
         get() = checkKeyAction() ?: click
 
@@ -223,14 +249,29 @@ class Key(
 
     fun hasAction(behavior: KeyBehavior): Boolean = keyActions[behavior] != null
 
+    /**
+     * Re-reads the runtime options every behavior of this key toggles.
+     *
+     * Blocks until rime answers, so it must only be called when a keyboard is
+     * (re)built -- never from the draw path.
+     */
+    fun refreshToggleStates() = keyActions.values.forEach { it.refreshToggleState() }
+
+    /** Applies an option change reported by rime, without querying the native layer. */
+    fun updateToggleState(
+        option: String,
+        value: Boolean,
+    ) = keyActions.values.forEach { it.updateToggleState(option, value) }
+
     fun getAction(behavior: KeyBehavior): KeyAction? = keyActions[behavior]?.takeIf { behavior != KeyBehavior.CLICK } ?: checkKeyAction(sendBindings) ?: click
 
     private fun checkKeyAction(): KeyAction? {
-        val rime = rime
-        val asciiMode = rime.run { statusCached }.isAsciiMode
-        val paging = rime.run { paging }
-        val hasMenu = rime.run { hasMenu }
-        val composing = rime.run { statusCached }.isComposing
+        val session = rime
+        val status = session.status
+        val asciiMode = status.isAsciiMode
+        val paging = session.paging
+        val hasMenu = session.hasMenu
+        val composing = status.isComposing
         return keyActions[KeyBehavior.ASCII].takeIf { asciiMode }
             ?: keyActions[KeyBehavior.PAGING]?.takeIf { paging }
             ?: keyActions[KeyBehavior.HAS_MENU]?.takeIf { hasMenu }
@@ -245,10 +286,14 @@ class Key(
     fun getCode(behavior: KeyBehavior): Int = getAction(behavior)!!.code
 
     fun getLabel(): String = when {
-        label.isNotEmpty() &&
-            keyAction == click &&
-            !keyActions.containsKey(KeyBehavior.ASCII) &&
-            !rime.run { statusCached }.let { it.isAsciiMode || it.isAsciiPunct } -> label
+        label.isNotEmpty() && (
+            parent.navbar ||
+                (
+                    keyAction == click &&
+                        !keyActions.containsKey(KeyBehavior.ASCII) &&
+                        !rime.status.let { it.isAsciiMode || it.isAsciiPunct }
+                    )
+            ) -> label
 
         else -> keyAction!!.getLabel(parent) // 中文狀態顯示標籤
     }
@@ -261,11 +306,32 @@ class Key(
     val symbolLabel: String
         get() = labelSymbol.ifEmpty { longClick?.getLabel(parent) ?: "" }
 
+    /**
+     * Which of the three key palettes this key draws from.
+     *
+     * Outside the dynamic scheme the theme decides, and behaviour is the only thing left to sort
+     * keys by: `2` for a modifier that is currently on, `1` for a sticky or functional key, `0`
+     * for the rest, each backed by the theme's per-key colours.
+     *
+     * The dynamic scheme has no per-key colours to consult (see [useThemedKeyColors]), so it has
+     * to sort keys by what they type — [keyPaletteOf] — or a key its author never named would
+     * have no colour at all. The on/modifier state keeps its own palette either way, so shift
+     * still lights up while it is held.
+     */
     private val appearanceType: Int
         get() {
+            val modifierActive = click?.isModifierKey == true && parent.modifier.hasFlag(click!!.modifierKeyOnMask)
             return when {
-                (click?.isModifierKey == true && parent.modifier.hasFlag(click!!.modifierKeyOnMask)) || isOn -> 2
+                isOn || modifierActive -> 2
+
+                dynamicPalette ->
+                    when (keyPaletteOf(click?.text.orEmpty(), code)) {
+                        KeyPalette.TEXT -> 0
+                        KeyPalette.FUNCTION -> 1
+                    }
+
                 click?.isSticky == true || click?.isFunctional == true -> 1
+
                 else -> 0
             }
         }
@@ -277,7 +343,13 @@ class Key(
             if (isPressed) {
                 hlOffKeyBackground
             } else {
-                selfConfig?.keyBackColor.takeIf { !it.isNullOrEmpty() }?.let { keyBackground }
+                // The theme's per-key colour, when it is allowed to apply at all: it is not (see
+                // [useThemedKeyColors]), and it is not part of the function palette.
+                selfConfig
+                    ?.takeIf { useThemedKeyColors }
+                    ?.keyBackColor
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { keyBackground }
                     ?: offKeyBackground
             }
         }
@@ -287,19 +359,19 @@ class Key(
 
     fun getBorderColor(): Int = when (appearanceType) {
         2 -> if (isPressed) hlOnKeyBorderColor else onKeyBorderColor
-        1 -> if (isPressed) hlOffKeyBorderColor else getColor(selfConfig?.keyBorderColor ?: "", offKeyBorderColor)
+        1 -> if (isPressed) hlOffKeyBorderColor else themedKeyColor({ keyBorderColor }, offKeyBorderColor)
         else -> if (isPressed) hlKeyBorderColor else keyBorderColor
     }
 
     fun getTextColor(): Int = when (appearanceType) {
         2 -> if (isPressed) hlOnKeyTextColor else onKeyTextColor
-        1 -> if (isPressed) hlOffKeyTextColor else getColor(selfConfig?.keyTextColor ?: "", offKeyTextColor)
+        1 -> if (isPressed) hlOffKeyTextColor else themedKeyColor({ keyTextColor }, offKeyTextColor)
         else -> if (isPressed) hlKeyTextColor else keyTextColor
     }
 
     fun getSymbolColor(): Int = when (appearanceType) {
         2 -> if (isPressed) hlOnKeySymbolColor else onKeySymbolColor
-        1 -> if (isPressed) hlOffKeySymbolColor else getColor(selfConfig?.keySymbolColor ?: "", offKeySymbolColor)
+        1 -> if (isPressed) hlOffKeySymbolColor else themedKeyColor({ keySymbolColor }, offKeySymbolColor)
         else -> if (isPressed) hlKeySymbolColor else keySymbolColor
     }
 }
