@@ -56,7 +56,11 @@ import kotlin.math.min
  * connection and the panel stays put. Anchoring to a view in the input method makes it a child
  * window of the input method, so it is drawn just above the keyboard and goes away with it.
  */
-class ImePopupMenu(anchor: View) {
+class ImePopupMenu(
+    anchor: View,
+    /** 列数大于 1 时按行数对半分列（左列多分一个），把竖向的长菜单摊成横向。 */
+    private val columns: Int = 1,
+) {
     private val anchorView = anchor
 
     /**
@@ -100,10 +104,74 @@ class ImePopupMenu(anchor: View) {
 
     private val rows =
         LinearLayout(ctx).apply {
+            // 默认单列竖向排列；多列时在 assembleColumns() 里改为横向装列。
             orientation = LinearLayout.VERTICAL
             setPadding(0, ctx.dp(4), 0, ctx.dp(4))
             background = panelBackground
         }
+
+    /** 行先攒着，show 时再按列分装：分列位置要等总行数确定。 */
+    private val rowViews = mutableListOf<View>()
+
+    private var assembled = false
+
+    /** 按数量对半分成 [columns] 列；各列宽度取内容最宽的那一列，左右对齐。 */
+    private fun assembleColumns() {
+        if (assembled) return
+        assembled = true
+        if (rowViews.isEmpty()) return
+        val columnCount = columns.coerceAtLeast(1)
+        if (columnCount == 1) {
+            rowViews.forEach { rows.addView(it) }
+            return
+        }
+        rows.orientation = LinearLayout.HORIZONTAL
+        val perColumn = (rowViews.size + columnCount - 1) / columnCount
+        val columnViews =
+            List(columnCount) {
+                LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            }
+        rowViews.forEachIndexed { index, row ->
+            columnViews[min(index / perColumn, columnCount - 1)].addView(
+                row,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        // wrap_content 测量下，权重子项会被量成 0 宽：行尾图标的标签正是 width=0 + weight，
+        // 直接量列宽会只剩图标和边距。量宽期间临时按自然宽度算，量完恢复权重——
+        // 上屏仍由权重腾出省略空间。
+        val relaxedChildren = mutableListOf<Pair<LinearLayout.LayoutParams, Float>>()
+        rowViews.forEach { row ->
+            val group = row as? ViewGroup ?: return@forEach
+            for (i in 0 until group.childCount) {
+                val params = group.getChildAt(i).layoutParams as? LinearLayout.LayoutParams ?: continue
+                if (params.width == 0 && params.weight > 0f) {
+                    relaxedChildren += params to params.weight
+                    params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                    params.weight = 0f
+                }
+            }
+        }
+        // 先量出最宽一列再统一写死宽度。
+        val columnWidth =
+            columnViews.maxOf { column ->
+                column.measure(
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                column.measuredWidth
+            }
+        relaxedChildren.forEach { (params, weight) ->
+            params.width = 0
+            params.weight = weight
+        }
+        columnViews.forEach { column ->
+            rows.addView(column, LinearLayout.LayoutParams(columnWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
 
     /**
      * Menus are short, but the panel is capped to whatever room is actually left (see [show]), so
@@ -199,7 +267,8 @@ class ImePopupMenu(anchor: View) {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(ctx.dp(20), ctx.dp(12), ctx.dp(20), ctx.dp(12))
-                minimumWidth = ctx.dp(180)
+                // 两列时再按 180dp 起步会超过屏幕宽度，列宽交给内容决定后统一对齐。
+                minimumWidth = if (columns > 1) 0 else ctx.dp(180)
                 // IME controls must not take focus away from the active editor.
                 isFocusable = false
             }
@@ -263,7 +332,7 @@ class ImePopupMenu(anchor: View) {
                 ).apply { gravity = Gravity.CENTER_VERTICAL },
             )
         }
-        rows.addView(row)
+        rowViews += row
     }
 
     fun item(
@@ -304,6 +373,7 @@ class ImePopupMenu(anchor: View) {
     fun show() {
         if (popup.isShowing) popup.dismiss()
 
+        assembleColumns()
         rows.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
