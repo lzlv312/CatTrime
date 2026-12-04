@@ -120,6 +120,7 @@ class KeyboardWindow :
     private var lastLockKeyboardId = ""
     private var lastAsciiKeyboardId = ""
     private var tempAsciiMode: Boolean? = null
+    private var lastNavBarKeyboardId: String? = null
 
     /**
      * Built keyboards are expensive: one [Keyboard] with all its keys plus one [KeyboardView]
@@ -340,8 +341,27 @@ class KeyboardWindow :
         view.let {
             keyboardView.apply {
                 (it.parent as? android.view.ViewGroup)?.removeView(it)
+                attachNavBar()
                 add(it, lParams(matchParent, matchParent))
             }
+        }
+    }
+
+    /**
+     * 根据当前键盘配置挂载或卸载顶部导航栏。
+     */
+    private fun attachNavBar() {
+        if (currentKeyboardId == lastNavBarKeyboardId) return
+        lastNavBarKeyboardId = currentKeyboardId
+        val config = selectKeyboardConfig(currentKeyboardId)
+        if (config?.navbar == true) {
+            inputBarDelegate.navBar.attach(
+                title = config.name,
+                onCloseClick = { service.requestHideSelf(0) },
+                onBackClick = { switchKeyboard(".previous") },
+            )
+        } else {
+            inputBarDelegate.navBar.detach()
         }
     }
 
@@ -702,9 +722,12 @@ class KeyboardWindow :
     }
 
     override fun onAttached() {
+        attachNavBar()
     }
 
     override fun onDetached() {
+        lastNavBarKeyboardId = null
+        inputBarDelegate.navBar.detach()
         currentKeyboardView?.onDetach()
     }
 }

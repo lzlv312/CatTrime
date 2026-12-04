@@ -1226,6 +1226,7 @@ preset_keyboards:
     name: "编辑键盘"
     width: 20.25
     height: *jpgd5
+    navbar: true # 显示导航栏（*）
     keys:
       - {click: select_all}
       - {click: Left1}
