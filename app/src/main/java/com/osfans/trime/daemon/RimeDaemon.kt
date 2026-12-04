@@ -5,15 +5,20 @@
 package com.osfans.trime.daemon
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.osfans.trime.R
 import com.osfans.trime.TrimeApplication
+import com.osfans.trime.core.CompositionProto
 import com.osfans.trime.core.Rime
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeLifecycle
 import com.osfans.trime.core.RimeMessage
+import com.osfans.trime.core.RimeSchema
+import com.osfans.trime.core.StatusProto
 import com.osfans.trime.core.lifecycleScope
 import com.osfans.trime.core.whenReady
 import com.osfans.trime.ui.main.LogActivity
@@ -21,6 +26,7 @@ import com.osfans.trime.util.appContext
 import com.osfans.trime.util.createNotificationChannel
 import com.osfans.trime.util.readText
 import com.osfans.trime.util.subprocess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -28,8 +34,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import splitties.systemservices.notificationManager
+import timber.log.Timber
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Manage the singleton instance of [Rime]
@@ -46,34 +54,85 @@ import kotlin.concurrent.withLock
  * Adapted from [fcitx5-android/FcitxDaemon.kt](https://github.com/fcitx5-android/fcitx5-android/blob/364afb44dcf0d9e3db3d43a21a32601b2190cbdf/app/src/main/java/org/fcitx/fcitx5/android/daemon/FcitxDaemon.kt)
  */
 object RimeDaemon {
-    private val realRime by lazy { Rime() }
+    private val DEPLOY_WAKE_LOCK_TIMEOUT = 20.minutes
 
-    private val rimeImpl by lazy { object : RimeApi by realRime {} }
+    private val realRime by lazy { Rime() }
 
     private val sessions = mutableMapOf<String, RimeSession>()
 
     private val lock = ReentrantLock()
 
+    /**
+     * Lock-free snapshots of [sessions], republished whenever the map changes.
+     *
+     * Callers that only need "some session" or "is this session still
+     * established" read these instead of touching the mutable map: the keyboard
+     * asks on every draw, and iterating a HashMap while another thread runs put
+     * or remove is not safe.
+     */
+    @Volatile
+    private var cachedSession: RimeSession? = null
+
+    @Volatile
+    private var establishedNames: Set<String> = emptySet()
+
+    /** Republishes the snapshots above. Call while holding [lock]. */
+    private fun publishSessionsLocked() {
+        cachedSession = sessions.firstNotNullOfOrNull { it.value }
+        establishedNames = sessions.keys.toSet()
+    }
+
+    private val deployWakeLock: PowerManager.WakeLock by lazy {
+        (appContext.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Trime:RimeDeploy")
+            .apply { setReferenceCounted(false) }
+    }
+
+    private fun acquireDeployWakeLock() {
+        if (deployWakeLock.isHeld) deployWakeLock.release()
+        deployWakeLock.acquire(DEPLOY_WAKE_LOCK_TIMEOUT.inWholeMilliseconds)
+    }
+
+    private fun releaseDeployWakeLock() {
+        if (deployWakeLock.isHeld) deployWakeLock.release()
+    }
+
     private fun establish(name: String) = object : RimeSession {
-        private inline fun <T> ensureEstablished(block: () -> T) = if (name in sessions) {
+        private inline fun <T> ensureEstablished(block: () -> T) = if (name in establishedNames) {
             block()
         } else {
             throw IllegalStateException("Session $name is not established")
         }
 
+        // Cached state: plain field reads, so they neither block nor reach the
+        // native layer. Deliberately not gated by ensureEstablished() -- reading
+        // a stale snapshot is harmless and keeps UI hot paths lock-free.
+        override val status: StatusProto
+            get() = realRime.statusCached
+        override val paging: Boolean
+            get() = realRime.paging
+        override val hasMenu: Boolean
+            get() = realRime.hasMenu
+        override val composition: CompositionProto
+            get() = realRime.compositionCached
+        override val schema: RimeSchema
+            get() = realRime.schemaCached
+
+        override fun overridePendingAsciiMode(mode: Boolean) = realRime.overridePendingAsciiMode(mode)
+
         override fun <T> run(block: suspend RimeApi.() -> T): T = ensureEstablished {
-            runBlocking { block(rimeImpl) }
+            runBlocking { block(realRime) }
         }
 
         override suspend fun <T> runOnReady(block: suspend RimeApi.() -> T): T = ensureEstablished {
-            realRime.lifecycle.whenReady { block(rimeImpl) }
+            realRime.lifecycle.whenReady { block(realRime) }
         }
 
         override fun runIfReady(block: suspend RimeApi.() -> Unit) {
             ensureEstablished {
                 if (realRime.isReady) {
                     realRime.lifecycleScope.launch {
-                        block(rimeImpl)
+                        block(realRime)
                     }
                 }
             }
@@ -92,6 +151,7 @@ object RimeDaemon {
         }
         val session = establish(name)
         sessions[name] = session
+        publishSessionsLocked()
         return@withLock session
     }
 
@@ -100,15 +160,20 @@ object RimeDaemon {
             return
         }
         sessions -= name
+        publishSessionsLocked()
         if (sessions.isEmpty()) {
             realRime.finalize()
+            releaseDeployWakeLock()
         }
     }
 
     /**
-     * Reuse a session for remote service
+     * Reuse a session for remote service.
+     *
+     * Reads a lock-free snapshot rather than the session map: this is called
+     * from the keyboard draw path.
      */
-    fun getFirstSessionOrNull() = sessions.firstNotNullOfOrNull { it.value }
+    fun getFirstSessionOrNull(): RimeSession? = cachedSession
 
     private const val CHANNEL_ID = "rime-daemon"
     private const val MESSAGE_ID = 2331
@@ -120,8 +185,15 @@ object RimeDaemon {
             appContext.getString(R.string.rime_daemon),
         )
         TrimeApplication.getInstance().coroutineScope.launch {
-            realRime.messageFlow.collect {
-                handleRimeMessage(it)
+            realRime.messageFlow.collect { message ->
+                // 单条通知处理失败不能让收集协程永久退出，否则后续部署状态再也收不到。
+                try {
+                    handleRimeMessage(message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to handle rime message")
+                }
             }
         }
     }
@@ -153,12 +225,17 @@ object RimeDaemon {
                 setPriority(NotificationCompat.PRIORITY_HIGH)
             }
         }
+        if (realRime.isReady) {
+            runBlocking { realRime.captureAsciiModeForRebuild() }
+        }
         realRime.finalize()
         realRime.startup()
-        TrimeApplication.getInstance().coroutineScope.launch {
-            realRime.lifecycle.whenReady {
-                notificationManager.cancel(id)
-            }
+        // 刻意在调用线程（主线程）同步阻塞到 READY：改为异步/IO 会在重建窗口内访问引擎而崩溃。
+        // 末尾 1s 不是功能需要，只是让"正在重启"通知可见；去掉会显得像没反应。
+        runBlocking {
+            realRime.lifecycle.whenReady {}
+            delay(1000) // 仅用于通知可见
+            notificationManager.cancel(id)
         }
     }
 
@@ -167,6 +244,7 @@ object RimeDaemon {
             val buildNotification: NotificationCompat.Builder.() -> Unit
             when (it.data) {
                 RimeMessage.DeployMessage.State.Start -> {
+                    acquireDeployWakeLock()
                     buildNotification = {
                         setSmallIcon(R.drawable.ic_baseline_refresh_reversed_24)
                         setContentText(appContext.getString(R.string.deploy_progress))
@@ -179,6 +257,7 @@ object RimeDaemon {
                 }
 
                 RimeMessage.DeployMessage.State.Success -> {
+                    releaseDeployWakeLock()
                     buildNotification = {
                         setSmallIcon(R.drawable.ic_baseline_refresh_reversed_24)
                         setColor(Color.GREEN)
@@ -191,12 +270,14 @@ object RimeDaemon {
                 }
 
                 RimeMessage.DeployMessage.State.Failure -> {
+                    releaseDeployWakeLock()
+                    // logcat -d 会阻塞到进程退出；消息收集跑在主线程，必须挪到 IO。
+                    val log = withContext(Dispatchers.IO) {
+                        subprocess("logcat", "-v", "brief", "-s", "rime.trime:W", "-d").readText()
+                    }
                     val intent =
                         Intent(appContext, LogActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                            val log =
-                                subprocess("logcat", "-v", "brief", "-s", "rime.trime:W", "-d")
-                                    .readText()
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                             putExtra(LogActivity.FROM_DEPLOY, true)
                             putExtra(LogActivity.DEPLOY_FAILURE_TRACE, log)
                         }
@@ -209,7 +290,7 @@ object RimeDaemon {
                                 appContext,
                                 0,
                                 intent,
-                                PendingIntent.FLAG_ONE_SHOT or
+                                PendingIntent.FLAG_UPDATE_CURRENT or
                                     PendingIntent.FLAG_IMMUTABLE,
                             ),
                         )

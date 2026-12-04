@@ -25,6 +25,7 @@ import org.kodein.di.DI
 import org.kodein.di.allInstances
 import org.kodein.di.bindSingleton
 import org.kodein.di.instance
+import java.lang.ref.WeakReference
 
 class InputDependencyManager(
     inputView: InputView,
@@ -67,7 +68,10 @@ class InputDependencyManager(
     }
 
     companion object Factory {
-        private var instance: InputDependencyManager? = null
+        // InputView 自身强持有 manager，这里再用静态强引用会让已销毁的 Service
+        // 和整代输入视图（含主题位图）无法回收；持有方存活期间弱引用始终可解析。
+        @Volatile
+        private var instance: WeakReference<InputDependencyManager>? = null
 
         fun initialize(
             inputView: InputView,
@@ -76,10 +80,10 @@ class InputDependencyManager(
             service: TrimeInputMethodService,
             rime: RimeSession,
         ): InputDependencyManager = InputDependencyManager(inputView, context, theme, service, rime).also {
-            instance = it
+            instance = WeakReference(it)
         }
 
-        fun getInstance(): InputDependencyManager = instance ?: throw IllegalStateException(
+        fun getInstance(): InputDependencyManager = instance?.get() ?: throw IllegalStateException(
             "InputDependencyManager is not initialized. Call InputDependencyManager.initialize(...) before getInstance().",
         )
     }
