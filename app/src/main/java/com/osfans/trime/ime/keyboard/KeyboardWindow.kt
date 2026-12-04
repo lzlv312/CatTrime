@@ -647,6 +647,10 @@ class KeyboardWindow :
         }
     }
 
+    override fun onEnterKeyLabelUpdate(label: String) {
+        currentKeyboardView?.invalidateAllKeys()
+    }
+
     override fun onSelectionUpdate(
         start: Int,
         end: Int,
