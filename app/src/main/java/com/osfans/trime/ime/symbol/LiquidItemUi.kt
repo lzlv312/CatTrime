@@ -6,21 +6,27 @@
 package com.osfans.trime.ime.symbol
 
 import android.content.Context
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.widget.ImageView
+import androidx.core.view.isVisible
+import com.mikepenz.iconics.IconicsDrawable
+import com.mikepenz.iconics.utils.sizeDp
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.FontManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.ime.core.AutoScaleTextView
 import com.osfans.trime.ime.keyboard.GestureFrame
+import com.osfans.trime.ime.keyboard.isIconFont
+import com.osfans.trime.ime.keyboard.toIconName
 import splitties.dimensions.dp
-import splitties.views.dsl.constraintlayout.centerInParent
-import splitties.views.dsl.constraintlayout.constraintLayout
-import splitties.views.dsl.constraintlayout.lParams
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
-import splitties.views.dsl.core.matchParent
 import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
+import splitties.views.gravityCenter
+import splitties.views.imageDrawable
 import splitties.views.setPaddingDp
 
 class LiquidItemUi(
@@ -31,27 +37,61 @@ class LiquidItemUi(
         isClickable = false
         isFocusable = false
         background = null
+        centerVisualBounds = true
         textSize = theme.generalStyle.keyTextSize
         typeface = FontManager.getTypeface("key_font")
         setPaddingDp(8, 4, 8, 4)
         setTextColor(ColorManager.getColor("key_text_color"))
     }
 
-    override val root = view(::GestureFrame) {
-        val content = constraintLayout {
-            background = ColorManager.getDecorDrawable(
-                "key_back_color",
-                "key_border_color",
-                dp(theme.generalStyle.keyBorder),
-                dp(theme.generalStyle.roundCorner),
-            )
-            add(
-                mainText,
-                lParams(wrapContent, wrapContent) {
-                    centerInParent()
-                },
-            )
+    val icon = view(::ImageView) {
+        isClickable = false
+        isFocusable = false
+        adjustViewBounds = true
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        isVisible = false
+    }
+
+    /** `ic@` labels render as built-in icons, anything else as text. */
+    fun setLabel(label: String) {
+        if (label.isIconFont) {
+            icon.imageDrawable = IconicsDrawable(ctx, label.toIconName()).apply {
+                sizeDp = theme.generalStyle.keyTextSize.toInt()
+                colorFilter = PorterDuffColorFilter(
+                    ColorManager.getColor("key_text_color"),
+                    PorterDuff.Mode.SRC_IN,
+                )
+            }
+            mainText.isVisible = false
+            icon.isVisible = true
+        } else {
+            mainText.text = label
+            icon.isVisible = false
+            mainText.isVisible = true
         }
-        add(content, lParams(matchParent, matchParent))
+    }
+
+    override val root = view(::GestureFrame) {
+        // 背景直接放在条目根上：Flexbox 以 WRAP_CONTENT 测量时，嵌套的
+        // matchParent 容器拿不到文字的自然宽度，整项会被压到 minWidth，
+        // 长文本于是退化成 SINGLE 宽度并被 AutoScale 缩小。
+        background = ColorManager.getDecorDrawable(
+            "key_back_color",
+            "key_border_color",
+            dp(theme.generalStyle.keyBorder),
+            dp(theme.generalStyle.roundCorner),
+        )
+        add(
+            mainText,
+            lParams(wrapContent, wrapContent) {
+                gravity = gravityCenter
+            },
+        )
+        add(
+            icon,
+            lParams(wrapContent, wrapContent) {
+                gravity = gravityCenter
+            },
+        )
     }
 }
