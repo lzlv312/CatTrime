@@ -190,10 +190,12 @@ class InputBarDelegate : InputBroadcastReceiver {
                     setUnrollButtonToAttach()
                     setUnrollButtonEnabled(true)
                 }
+
                 UnrollButtonStateMachine.State.ClickToDetachWindow -> {
                     setUnrollButtonToDetach()
                     setUnrollButtonEnabled(true)
                 }
+
                 UnrollButtonStateMachine.State.Hidden -> {
                     setUnrollButtonEnabled(false)
                 }

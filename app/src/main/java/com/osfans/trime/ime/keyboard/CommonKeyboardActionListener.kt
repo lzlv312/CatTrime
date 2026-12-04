@@ -124,10 +124,12 @@ class CommonKeyboardActionListener {
                         service.commitText(action.commit)
                         false
                     }
+
                     text.isNotEmpty() -> {
                         onText(text)
                         false
                     }
+
                     else -> true
                 }
 
@@ -260,10 +262,12 @@ class CommonKeyboardActionListener {
                         Timber.i("try to start maintenance via command ...")
                         rime.launchOnReady { api -> api.deploy() }
                     }
+
                     "SYNC_USER_DATA" -> {
                         Timber.i("try to sync rime user data via command ...")
                         rime.launchOnReady { api -> api.syncUserData() }
                     }
+
                     "UPDATE_CONFIG" -> {
                         Timber.i("try to update rime config via command ...")
                         rime.launchOnReady { api ->
@@ -273,6 +277,7 @@ class CommonKeyboardActionListener {
                             }
                         }
                     }
+
                     else -> Timber.w("Unknown apply method: $arg")
                 }
             }
@@ -348,8 +353,10 @@ class CommonKeyboardActionListener {
 
                 val modifier = when {
                     action.modifier == 0 -> KeyboardSwitcher.currentKeyboard.modifier
+
                     (action.modifier and KeyEvent.META_CTRL_ON) != 0 && isNavigationKey(action.code) ->
                         action.modifier or KeyboardSwitcher.currentKeyboard.modifier
+
                     else -> action.modifier
                 }
 

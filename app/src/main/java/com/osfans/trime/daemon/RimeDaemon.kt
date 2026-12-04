@@ -177,6 +177,7 @@ object RimeDaemon {
                     }
                     withContext(Dispatchers.IO) { subprocess("logcat", "--clear") }
                 }
+
                 RimeMessage.DeployMessage.State.Success -> {
                     buildNotification = {
                         setSmallIcon(R.drawable.ic_baseline_refresh_reversed_24)
@@ -188,6 +189,7 @@ object RimeDaemon {
                         setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     }
                 }
+
                 RimeMessage.DeployMessage.State.Failure -> {
                     val intent =
                         Intent(appContext, LogActivity::class.java).apply {

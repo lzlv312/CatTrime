@@ -163,6 +163,7 @@ class ToolButton(context: Context) : GestureFrame(context) {
                 setColor(color)
                 cornerRadius = dp(bg.cornerRadius)
             }
+
             ToolBar.Button.Background.Type.CIRCLE -> ShapeDrawable(OvalShape()).apply { paint.color = color }
         }.let {
             val vInset = dp(bg.verticalInset)

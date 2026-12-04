@@ -180,6 +180,7 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
                     0 -> promptDeleteAll {
                         ClipboardHelper.deleteAll(ClipboardHelper.haveUnpinned())
                     }
+
                     else -> promptDeleteAll {
                         CollectionHelper.deleteAll(CollectionHelper.haveUnpinned())
                     }
