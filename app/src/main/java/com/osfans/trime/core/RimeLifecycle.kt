@@ -30,11 +30,16 @@ class RimeLifecycleRegistry : RimeLifecycle {
     override val currentState: RimeLifecycle.State
         get() = internalState
 
+    @Volatile
     private var internalState = RimeLifecycle.State.STOPPED
 
-    override val lifecycleScope: CoroutineScope = RimeLifecycleScope(this)
+    private val stateLock = Any()
 
-    fun emitState(state: RimeLifecycle.State) = synchronized(internalState) {
+    // 必须注册，否则 RimeLifecycleScope.onChanged 永远不会执行，
+    // STOPPING 时子协程不会被取消。
+    override val lifecycleScope: CoroutineScope = RimeLifecycleScope(this).also { addObserver(it) }
+
+    fun emitState(state: RimeLifecycle.State) = synchronized(stateLock) {
         when (state) {
             RimeLifecycle.State.STARTING -> {
                 checkAtState(RimeLifecycle.State.STOPPED)
@@ -127,11 +132,18 @@ private class StateDelegate(
         lifecycle.addObserver(observer)
     }
 
+    @Volatile
     private var continuation: Continuation<Unit>? = null
 
     suspend fun <T> run(block: suspend CoroutineScope.() -> T): T {
-        suspendCancellableCoroutine { continuation = it }
-        lifecycle.removeObserver(observer)
+        try {
+            suspendCancellableCoroutine { continuation = it }
+        } finally {
+            // 等待期间被取消也必须摘掉 observer，否则它会永久留在 registry 中，
+            // 并持有被取消的 continuation 及其捕获的 Service/View。
+            lifecycle.removeObserver(observer)
+            continuation = null
+        }
         return block(lifecycle.lifecycleScope)
     }
 }
