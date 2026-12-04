@@ -443,6 +443,17 @@ class InputView(
 
     private val candidatesMode by AppPrefs.defaultInstance().candidates.mode
 
+    private val oneHandMode = AppPrefs.defaultInstance().keyboard.oneHandMode
+
+    @Keep
+    private val oneHandModeListener =
+        PreferenceDelegate.OnChangeListener<AppPrefs.Keyboard.OneHandMode> { _, _ ->
+            ContextCompat.getMainExecutor(service).execute {
+                updateKeyboardSize()
+                keyboardWindow.refreshKeyboards()
+            }
+        }
+
     private val keyboardSidePadding = theme.generalStyle.keyboardPadding
     private val keyboardSidePaddingLandscape = theme.generalStyle.keyboardPaddingLand
     private val keyboardBottomPadding = theme.generalStyle.keyboardPaddingBottom
@@ -966,6 +977,7 @@ class InputView(
     init {
         // MUST call before any operation
         inputDepMgr.start()
+        oneHandMode.registerOnChangeListener(oneHandModeListener)
 
         windowManager.cacheResidentWindow(keyboardWindow, createView = true)
         windowManager.cacheResidentWindow(liquidWindow)
@@ -1181,8 +1193,23 @@ class InputView(
             height = keyboardBottomPaddingPx
         }
 
-        val leftSidePadding = keyboardSidePaddingPx
-        val rightSidePadding = keyboardSidePaddingPx
+        val state = oneHandMode.getValue()
+        val isPortrait = !context.resources.configuration.isLandscape()
+
+        // 单手边距叠加在 keyboard_padding 之上，而非替换它：
+        // keyboard_padding 为曲面屏等场景预留，任何模式下都必须保留。
+        val extraLeft = if (isPortrait && state == AppPrefs.Keyboard.OneHandMode.RIGHT) {
+            dp(theme.generalStyle.keyboardPaddingLeft.coerceAtLeast(0))
+        } else {
+            0
+        }
+        val extraRight = if (isPortrait && state == AppPrefs.Keyboard.OneHandMode.LEFT) {
+            dp(theme.generalStyle.keyboardPaddingRight.coerceAtLeast(0))
+        } else {
+            0
+        }
+        val leftSidePadding = keyboardSidePaddingPx + extraLeft
+        val rightSidePadding = keyboardSidePaddingPx + extraRight
 
         val unset = LayoutParams.UNSET
         if (leftSidePadding == 0 && rightSidePadding == 0) {
@@ -1315,6 +1342,7 @@ class InputView(
         // cancel the notification job and clear all broadcast receivers,
         // implies that InputView should not be attached again after detached.
         updateWindowViewHeightJob.cancel()
+        oneHandMode.unregisterOnChangeListener(oneHandModeListener)
         popup.root.removeAllViews()
         inputDepMgr.stop()
         super.onDetachedFromWindow()

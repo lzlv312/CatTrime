@@ -7,13 +7,18 @@ package com.osfans.trime.ime.keyboard
 import android.view.KeyEvent
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.prefs.LazyPreferenceDelegate
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.model.KeyActionToken
+import com.osfans.trime.data.theme.model.PresetKey
 import com.osfans.trime.util.virtualKeyCharacterMap
 
 /** [按鍵][Key]的各種事件（單擊、長按、滑動等）  */
 class KeyAction(
     token: KeyActionToken,
+    // Synthetic preset keys for commands built in code (see [KeyActionManager.getCommandAction]);
+    // when absent, the active theme's own preset_keys are consulted.
+    private val presetKeys: Map<String, PresetKey>? = null,
 ) {
     constructor(token: String) : this(KeyActionToken.Plain(token))
 
@@ -57,7 +62,7 @@ class KeyAction(
                 "click" -> true
 
                 // 点击锁定
-                "ascii_long" -> !rime.run { statusCached }.isAsciiMode
+                "ascii_long" -> !rime.status.isAsciiMode
 
                 // 英文长按锁定，中文点击锁定
                 else -> false
@@ -66,22 +71,40 @@ class KeyAction(
     val modifierKeyOnMask: Int
         get() = getModifierKeyOnMask(this.code)
 
-    private var text: String = ""
+    var text: String = ""
+        private set
     private var label: String = ""
     private var shiftLabel = ""
     private var preview: String? = null
     private var states: List<String> = listOf()
 
-    private val hookShiftNum by AppPrefs.defaultInstance().keyboard.hookShiftNum
-    private val hookShiftSymbol by AppPrefs.defaultInstance().keyboard.hookShiftSymbol
+    /**
+     * Cached value of the runtime option named by [toggle].
+     *
+     * Reading it through rime reaches rime's own thread and blocks the caller,
+     * so it must never happen while drawing a key. The value is refreshed by
+     * [refreshToggleState] whenever a keyboard becomes active, and kept in sync
+     * by [updateToggleState] from rime's option messages.
+     */
+    @Volatile
+    private var toggleState = false
+
+    // Resolved on first read, since the preference store needs the app context.
+    private val hookShiftNum: Boolean by LazyPreferenceDelegate {
+        AppPrefs.defaultInstance().keyboard.hookShiftNum
+    }
+    private val hookShiftSymbol: Boolean by LazyPreferenceDelegate {
+        AppPrefs.defaultInstance().keyboard.hookShiftSymbol
+    }
 
     private val rime get() = RimeDaemon.getFirstSessionOrNull()!!
 
     // 获取空格键的schemaName，处理初始化时可能为空的情况
-    private fun getSpaceKeySchemaName(): String = rime.run {
-        statusCached.schemaName.ifEmpty {
+    private fun getSpaceKeySchemaName(): String {
+        val status = rime.status
+        return status.schemaName.ifEmpty {
             // 如果schemaName为空，尝试使用schemaId作为显示名称
-            schemaCached.schemaId.takeIf { it.isNotEmpty() && it != ".default" } ?: ""
+            rime.schema.schemaId.takeIf { it.isNotEmpty() && it != ".default" } ?: ""
         }
     }
 
@@ -89,7 +112,7 @@ class KeyAction(
         str: String,
         keyboard: Keyboard,
     ): String {
-        val status = rime.run { statusCached }
+        val status = rime.status
         return if (str.length == 1 && (keyboard.isShifted || (!status.isAsciiMode && keyboard.isLabelUppercase))) {
             str.uppercase()
         } else {
@@ -99,11 +122,12 @@ class KeyAction(
 
     fun getLabel(keyboard: Keyboard): String {
         if (states.isNotEmpty() && toggle.isNotEmpty()) {
-            return states[if (rime.run { getRuntimeOption(toggle) }) 1 else 0]
+            return states.getOrElse(if (toggleState) 1 else 0) { states.first() }
         }
         if (keyboard.isOnlyShiftOn) {
-            val asciiMode = rime.run { statusCached }.isAsciiMode
-            val composing = rime.run { statusCached }.isComposing
+            val status = rime.status
+            val asciiMode = status.isAsciiMode
+            val composing = status.isComposing
             if (!hookShiftNum && !composing && code in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
                 return adjustCase(shiftLabel, keyboard)
             }
@@ -126,20 +150,46 @@ class KeyAction(
 
     fun getText(keyboard: Keyboard): String = if (text.isNotEmpty()) {
         adjustCase(text, keyboard)
-    } else if (keyboard.isShifted && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z && modifier == 0) {
-        if (rime.run { statusCached.isAsciiMode }) "" else adjustCase(label, keyboard)
+    } else if (keyboard.isOnlyShiftOn && code in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z && modifier == 0) {
+        // 仅 Shift 单独生效时才走“大写文本”路径；Shift+Ctrl/Alt 等组合必须交给
+        // handleDefaultKeyAction 组合成按键事件，否则其它修饰键会被这条分支吞掉。
+        if (rime.status.isAsciiMode) "" else adjustCase(label, keyboard)
     } else {
         text
     }
 
     fun getPreview(keyboard: Keyboard): String = preview ?: getLabel(keyboard)
 
+    /**
+     * Re-reads the [toggle] runtime option from rime.
+     *
+     * This reaches rime's thread and blocks the caller, so it must only be used
+     * when a keyboard is (re)built -- never from the draw path.
+     */
+    fun refreshToggleState() {
+        if (toggle.isEmpty()) return
+        // Reaching rime throws when it is not running (or its session is gone).
+        // Unlike a cached-field read, this call has to go through the dispatcher,
+        // so keep the last known value instead of taking the keyboard down.
+        toggleState = runCatching { rime.run { getRuntimeOption(toggle) } }.getOrDefault(toggleState)
+    }
+
+    /** Applies an option change reported by rime, without querying the native layer. */
+    fun updateToggleState(
+        option: String,
+        value: Boolean,
+    ) {
+        if (toggle.isNotEmpty() && option == toggle) {
+            toggleState = value
+        }
+    }
+
     init {
         when (token) {
             is KeyActionToken.Plain -> {
                 val label: String
                 // match like: { x: BackSpace } -> preset_keys/BackSpace: {..., send: BackSpace }
-                val preset = ThemeManager.activeTheme.presetKeys[token.token]
+                val preset = presetKeys?.get(token.token) ?: ThemeManager.activeTheme.presetKeys[token.token]
                 if (preset != null) {
                     command = preset.command
                     option = preset.option
