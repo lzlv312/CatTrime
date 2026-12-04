@@ -91,7 +91,12 @@ object ThemeManager {
                 Timber.w("Failed to load theme '$id': YAML root is not a mapping")
                 null
             } else {
-                Theme.decode(mapping)
+                Theme.decode(mapping).takeIf { theme ->
+                    theme.colorSchemes.isNotEmpty()
+                } ?: run {
+                    Timber.w("Theme '$id' defines no color scheme")
+                    null
+                }
             }
         } catch (e: Exception) {
             Timber.w(e, "Failed to load theme '$id'")
