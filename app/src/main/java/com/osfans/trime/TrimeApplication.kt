@@ -9,11 +9,13 @@ import android.app.Application
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
+import com.google.android.material.color.DynamicColors
 import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.db.CollectionHelper
 import com.osfans.trime.data.prefs.AppPrefs
@@ -59,6 +61,14 @@ class TrimeApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Let Android 12+ derive the settings palette from the user's wallpaper.
+        // Older Android versions keep using Trime's Material 3 fallback palette.
+        // The explicit gate keeps pre-S devices away from the system Monet palettes:
+        // some OEM ROMs expose broken `android.R.color.system_*` resources below S,
+        // and Material only consults its per-manufacturer allowlist from S on.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            DynamicColors.applyToActivitiesIfAvailable(this)
+        }
         if (!BuildConfig.DEBUG) {
             Thread.setDefaultUncaughtExceptionHandler { _, e ->
                 val crashTime = System.currentTimeMillis()
@@ -144,7 +154,9 @@ class TrimeApplication : Application() {
             registerBroadcastReceiver()
             startWorkManager()
         } catch (e: Exception) {
-            e.fillInStackTrace()
+            // Swallowing this silently left the app running half-initialized,
+            // which later shows up as unrelated nulls and dead features.
+            Timber.e(e, "Application initialization failed")
             return
         }
     }
@@ -178,7 +190,7 @@ class TrimeApplication : Application() {
          * This permission is requested by com.android.shell, makes it possible to start
          * deploy from `adb shell am` command:
          * ```sh
-         * adb shell am broadcast -a com.osfans.trime.action.DEPLOY
+         * adb shell am broadcast -a com.osfans.trime.beta.action.DEPLOY
          * ```
          * https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-7.0.0_r1/packages/Shell/AndroidManifest.xml#67
          *
