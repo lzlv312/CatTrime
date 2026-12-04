@@ -1,0 +1,23 @@
+diff --git a/src/rime/engine.cc b/src/rime/engine.cc
+index 67d4f812..e7abbbfc 100644
+--- a/src/rime/engine.cc
++++ b/src/rime/engine.cc
+@@ -153,8 +153,6 @@ ConcreteEngine::ConcreteEngine() {
+       });
+ 
+   switcher_ = New<Switcher>(this);
+-  // saved options should be loaded only once per input session
+-  switcher_->RestoreSavedOptions();
+ 
+   InitializeComponents();
+   InitializeOptions();
+@@ -632,6 +630,9 @@ void ConcreteEngine::InitializeOptions() {
+     }
+     return Switches::kContinue;
+   });
++
++  // saved options are user data; they must outrank schema switch reset values
++  switcher_->RestoreSavedOptions();
+ }
+ 
+ }  // namespace rime

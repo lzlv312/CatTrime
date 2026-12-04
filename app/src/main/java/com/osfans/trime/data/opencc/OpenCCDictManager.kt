@@ -56,6 +56,10 @@ object OpenCCDictManager {
     fun buildOpenCCDict() {
         for (d in getAllDictionaries()) {
             if (d is TextDictionary) {
+                val dest = d.file.resolveSibling("${d.name}.${Dictionary.Type.OCD2.ext}")
+                // Shipped data is already .ocd2 and newer than any .txt left over
+                // from an older version; converting would overwrite it with stale data.
+                if (dest.isFile && dest.lastModified() >= d.file.lastModified()) continue
                 val result: Result<OpenCCDictionary>
                 measureTimeMillis {
                     result = runCatching { d.toOpenCCDictionary() }
