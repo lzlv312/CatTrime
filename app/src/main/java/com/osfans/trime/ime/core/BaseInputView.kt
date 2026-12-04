@@ -7,24 +7,23 @@ package com.osfans.trime.ime.core
 
 import android.annotation.SuppressLint
 import android.content.res.Resources
+import android.os.Build
 import android.view.View
 import android.view.WindowInsets
-import android.widget.PopupMenu
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.text.bold
 import androidx.core.text.buildSpannedString
-import androidx.core.text.color
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.data.prefs.AppPrefs
-import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemePrefs
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
+import com.osfans.trime.util.ImePopupMenu
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import splitties.dimensions.dp
@@ -62,35 +61,51 @@ abstract class BaseInputView(
             }
         }
 
+    init {
+        // 程序化创建的 View/ViewGroup 默认可聚焦：屏幕旋转重建输入视图后，框架会把
+        // 窗口焦点分给第一个可聚焦视图，而它的默认焦点高亮（defaultFocusHighlight）
+        // 渲染出来就是一层暗色遮罩——此前候选栏（993629e）、键盘两侧留白（9e32da21）、
+        // 悬浮键盘表面都各自出现过，逐个补 isFocusable=false 是打地鼠。根视图直接
+        // 屏蔽整个子树的焦点分配：任何视图都不再持有焦点，遮罩无从产生，触摸输入
+        // 不依赖 view focus，不受影响。
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        isFocusable = false
+        isFocusableInTouchMode = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            defaultFocusHighlightEnabled = false
+        }
+    }
+
     val themedContext = context.withTheme(android.R.style.Theme_DeviceDefault_Settings)
 
-    private var candidateActionMenu: PopupMenu? = null
+    private var candidateActionMenu: ImePopupMenu? = null
 
-    fun showCandidateActionMenu(idx: Int, text: String, view: View, global: Boolean) {
+    fun showCandidateActionMenu(
+        idx: Int,
+        text: String,
+        view: View,
+        global: Boolean,
+    ) {
         candidateActionMenu?.dismiss()
         candidateActionMenu = null
-        val highlightColor = ColorManager.getColor("hilited_candidate_text_color")
+        // 标题是 disabled 菜单项，文字色由菜单的系统主题提供（与原始 PopupMenu 行为一致）。
+        // 不用 rime 主题色：tongwenfeng 的高亮候选是白字，而菜单底是系统浅色，白对白等于隐形；
+        // rime 的配色是为候选栏的深浅背景设计的，套到系统菜单上没有可靠对比。
         val title = buildSpannedString {
-            bold {
-                color(highlightColor) { append(text) }
-            }
+            bold { append(text) }
         }
         service.lifecycleScope.launch {
             InputFeedbackManager.keyPressVibrate(view, longPress = true)
             candidateActionMenu =
-                PopupMenu(themedContext, view).apply {
-                    menu.add(title).apply {
-                        isEnabled = false
-                    }
-                    menu.add(R.string.forget_this_word).setOnMenuItemClickListener {
+                ImePopupMenu(view)
+                    .item(title, enabled = false)
+                    .item(R.string.forget_this_word) {
                         rime.runIfReady { deleteCandidate(idx, global) }
-                        true
                     }
-                    setOnDismissListener {
-                        candidateActionMenu = null
+                    .apply {
+                        onDismiss = { if (this === candidateActionMenu) candidateActionMenu = null }
+                        show()
                     }
-                    show()
-                }
         }
     }
 

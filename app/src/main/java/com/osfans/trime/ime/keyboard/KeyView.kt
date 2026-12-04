@@ -60,18 +60,27 @@ class KeyView(
 
     private val cachedLocation = intArrayOf(0, 0)
     private val cachedBounds = Rect()
-    private var boundsValid = false
 
+    /**
+     * 键在窗口坐标系中的可视矩形。
+     *
+     * 每次读取都重新计算：悬浮拖动/缩放只改 [KeyboardView] 的 translation 与 scale，
+     * 不触发布局，缓存下来的矩形会停在移动前的位置，浮层预览和浮层键盘就会错位。
+     * [getLocationInWindow] 只把原点变换到窗口坐标，宽高需要补上同一缩放。
+     */
     val bounds: Rect
-        get() = cachedBounds.also {
-            if (!boundsValid) updateBounds()
+        get() {
+            val (x, y) = cachedLocation.also { getLocationInWindow(it) }
+            val scaleX = keyboardView.scaleX
+            val scaleY = keyboardView.scaleY
+            cachedBounds.set(
+                x + (key.extraWidthLeft * scaleX).roundToInt(),
+                y,
+                x + (width * scaleX).roundToInt() - (key.extraWidthRight * scaleX).roundToInt(),
+                y + (height * scaleY).roundToInt(),
+            )
+            return cachedBounds
         }
-
-    fun updateBounds() {
-        val (x, y) = cachedLocation.also { getLocationInWindow(it) }
-        cachedBounds.set(x + key.extraWidthLeft, y, x + width - key.extraWidthRight, y + height)
-        boundsValid = true
-    }
 
     init {
         setWillNotDraw(false)
@@ -262,11 +271,6 @@ class KeyView(
             resolveSize(desiredWidth, widthMeasureSpec),
             resolveSize(desiredHeight, heightMeasureSpec),
         )
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        boundsValid = false
     }
 
     override fun onDraw(canvas: Canvas) {

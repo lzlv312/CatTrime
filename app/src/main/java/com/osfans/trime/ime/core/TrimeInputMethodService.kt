@@ -10,6 +10,7 @@ import android.app.Dialog
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.RectF
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -32,6 +33,7 @@ import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.core.KeyModifiers
@@ -97,6 +99,15 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private var cursorUpdateIndex = 0
 
     private val recreateInputViewPrefs: Array<PreferenceDelegate<*>> = arrayOf(
+        prefs.keyboard.floatingKeyboard,
+        // 横屏自动悬浮开关在 InputView 构造期参与「有效悬浮」判定，切换后必须
+        // 重建输入视图才能生效（走监听器的 else 分支整体重建）。
+        prefs.keyboard.floatingKeyboardAutoLandscape,
+        prefs.keyboard.floatingKeyboardWidth,
+        prefs.keyboard.floatingKeyboardHeight,
+        prefs.keyboard.floatingKeyboardKeepRatio,
+        prefs.keyboard.floatingKeyboardCornerRadius,
+        prefs.keyboard.floatingPreeditInsetX,
         prefs.keyboard.expandKeypressArea,
         prefs.keyboard.hideKeySymbol,
         prefs.keyboard.hideKeyHint,
@@ -106,14 +117,96 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     @Keep
     private val recreateInputViewListener =
-        PreferenceDelegate.OnChangeListener<Any> { _, _ ->
-            replaceInputView(ThemeManager.activeTheme)
+        PreferenceDelegate.OnChangeListener<Any> { key, _ ->
+            if (updatingFloatingKeyboardSize) return@OnChangeListener
+            when (key) {
+                // 悬浮键盘开关直接整体重建输入视图：状态一律从偏好重新派生，
+                // 避免原位迁移留下的半应用状态（曾导致开关有时无法关闭）。
+                AppPrefs.Keyboard.FLOATING_KEYBOARD -> replaceInputView(ThemeManager.activeTheme)
+
+                AppPrefs.Keyboard.HIDE_INPUT_BAR -> {
+                    if (inputView != null) {
+                        inputView?.refreshHideInputBar()
+                    } else {
+                        replaceInputView(ThemeManager.activeTheme)
+                    }
+                }
+
+                AppPrefs.Keyboard.FLOATING_KEYBOARD_WIDTH,
+                AppPrefs.Keyboard.FLOATING_KEYBOARD_HEIGHT,
+                -> {
+                    syncKeepRatioDimension(key)
+                    replaceInputView(ThemeManager.activeTheme)
+                }
+
+                // 等比开关切换：开启时先把高度对齐到宽度档位（等比以宽度档位为准），
+                // 再重建输入视图让 applyFloatingScale 立即按新开关重算缩放，实时生效。
+                AppPrefs.Keyboard.FLOATING_KEYBOARD_KEEP_RATIO -> {
+                    syncKeepRatioDimension(AppPrefs.Keyboard.FLOATING_KEYBOARD_WIDTH)
+                    replaceInputView(ThemeManager.activeTheme)
+                }
+
+                else -> replaceInputView(ThemeManager.activeTheme)
+            }
         }
+
+    /** Guard against the linked-dimension write-back re-entering [syncKeepRatioDimension]. */
+    private var updatingKeepRatioDimension = false
+
+    /**
+     * 等比缩放开启时宽高是同一个值：任意拖动其中一个滑条，另一个立即同步为相同数字
+     * （宽高滑条范围已统一为 40-100，联动值天然落在双方都可表达的区间内）；
+     * 关闭等比时宽高各自独立。
+     */
+    private fun syncKeepRatioDimension(changedKey: String) {
+        if (updatingKeepRatioDimension) return
+        if (!prefs.keyboard.floatingKeyboardKeepRatio.getValue()) return
+        val widthPref = prefs.keyboard.floatingKeyboardWidth
+        val heightPref = prefs.keyboard.floatingKeyboardHeight
+        updatingKeepRatioDimension = true
+        try {
+            when (changedKey) {
+                AppPrefs.Keyboard.FLOATING_KEYBOARD_WIDTH -> {
+                    val height = widthPref.getValue()
+                    if (heightPref.getValue() != height) heightPref.setValue(height)
+                }
+
+                AppPrefs.Keyboard.FLOATING_KEYBOARD_HEIGHT -> {
+                    val width = heightPref.getValue()
+                    if (widthPref.getValue() != width) widthPref.setValue(width)
+                }
+            }
+        } finally {
+            updatingKeepRatioDimension = false
+        }
+    }
+
+    private var updatingFloatingKeyboardSize = false
+
+    /** Save both dimensions without rebuilding the currently scaled keyboard view. */
+    fun updateFloatingKeyboardSize(widthPercent: Int, heightPercent: Int) {
+        val widthPref = prefs.keyboard.floatingKeyboardWidth
+        val heightPref = prefs.keyboard.floatingKeyboardHeight
+        if (widthPref.getValue() == widthPercent && heightPref.getValue() == heightPercent) return
+        updatingFloatingKeyboardSize = true
+        try {
+            widthPref.sharedPreferences.edit {
+                putInt(widthPref.key, widthPercent)
+                putInt(heightPref.key, heightPercent)
+            }
+        } finally {
+            updatingFloatingKeyboardSize = false
+        }
+    }
 
     @Keep
     private val recreateCandidatesViewListener =
-        PreferenceDelegateProvider.OnChangeListener {
+        PreferenceDelegateProvider.OnChangeListener { key ->
             replaceCandidateView(ThemeManager.activeTheme)
+            if (key == AppPrefs.Candidates.MODE) {
+                // 候选栏与候选窗口切换时清理当前输入，避免残留的候选/预编辑引发意外行为
+                postRimeJob { clearComposition() }
+            }
         }
 
     @Keep
@@ -188,6 +281,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         lifecycleScope.launch {
             rime.runOnReady {
                 ThemeManager.init(resources.configuration)
+                // The listeners live in static managers, and onDestroy has already
+                // removed this service's listeners by now -- registering after that
+                // would leak them for the rest of the process lifetime.
+                if (destroyed) return@runOnReady
                 ThemeManager.addOnChangedListener(onThemeChangeListener)
                 ColorManager.addOnChangedListener(onColorChangeListener)
             }
@@ -295,6 +392,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         } else {
             candidatesView?.updateCursorAnchor(contentSize)
         }
+        // A rebuilt view starts ignorant of the keyboard next to it, so hand the current
+        // bounds over rather than waiting for the next input-view layout.
+        syncCandidatesObstruction()
         return newCandidatesView
     }
 
@@ -305,8 +405,71 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         inputView?.updateEnterKeyLabel(currentInputEditorInfo)
     }
 
+    /**
+     * Re-applies the candidate window mode to the views that are already on screen.
+     *
+     * The mode only decides what the *next* evaluation picks, so a toggle pressed while the
+     * keyboard is up has to ask for one explicitly. This is the evaluation a tap on the input
+     * view triggers, and tapping the toggle is exactly that kind of interaction.
+     */
+    fun refreshCandidatesViewMode() {
+        inputDeviceManager.evaluateOnViewClicked(this)
+        // Whether the window exists at all just changed, so does what it has to avoid.
+        syncCandidatesObstruction()
+    }
+
+    private val contentLocationInWindow = intArrayOf(0, 0)
+    private val floatingObstruction = RectF()
+
+    /**
+     * Hands [CandidatesView] the region it has to keep clear of.
+     *
+     * While the keyboard is docked, [updateDecorLocation] already confines the candidate
+     * window to the area above the keyboard by reporting the keyboard's top as the parent
+     * height. Nothing plays that role once the keyboard floats: it overlays the editor, so the
+     * cursor anchor can land inside the keyboard and the window would be drawn over the keys.
+     * [InputView.getFloatingKeyboardBoundsInWindow] is the same rectangle the window manager
+     * gets as the touchable region, and it already includes the floating preedit.
+     */
+    private fun syncCandidatesObstruction() {
+        val cv = candidatesView ?: return
+        val iv = inputView
+        val bounds = Rect()
+        val floating =
+            iv != null &&
+                inputDeviceManager.useCandidatesView &&
+                iv.isFloatingKeyboardEnabled &&
+                iv.getFloatingKeyboardBoundsInWindow(bounds)
+        if (!floating) {
+            cv.setObstruction(null)
+            return
+        }
+        contentView.getLocationInWindow(contentLocationInWindow)
+        floatingObstruction.set(
+            (bounds.left - contentLocationInWindow[0]).toFloat(),
+            (bounds.top - contentLocationInWindow[1]).toFloat(),
+            (bounds.right - contentLocationInWindow[0]).toFloat(),
+            (bounds.bottom - contentLocationInWindow[1]).toFloat(),
+        )
+        cv.setObstruction(floatingObstruction)
+    }
+
+    /** Set once [onDestroy] has run; guards work that resumes after a suspension. */
+    private var destroyed = false
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Built keyboards are rebuildable at any time, so any memory pressure is a good
+        // moment to drop the ones that are not currently shown.
+        inputView?.trimMemory()
+    }
+
     override fun onDestroy() {
+        destroyed = true
         InputFeedbackManager.destroy()
+        // The dialog borrows this service's window token, so leaving it up while
+        // the service goes away leaks the window.
+        dismissShowingDialog()
         inputView = null
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
@@ -362,14 +525,40 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private val decorLocationInt = intArrayOf(0, 0)
     private var decorLocationUpdated = false
 
-    private fun updateDecorLocation() {
+    /**
+     * Re-derives the area the candidate window is placed against from the live hierarchy.
+     *
+     * Docked, that area ends at the top of the keyboard; floating, it is the whole content view
+     * because the floating layer overlays the editor and the window is instead kept above the
+     * keys by its obstruction. Both change after the window was last shown -- a taller keyboard,
+     * a floating keyboard that moved -- so neither may be captured only once.
+     */
+    private fun updateCandidatesParentSize() {
+        val iv = inputView
         contentSize[0] = contentView.width.toFloat()
         contentSize[1] =
-            if (inputDeviceManager.useVirtualKeyboard) {
-                inputViewLocation[1].toFloat()
-            } else {
+            if (iv == null || iv.isFloatingKeyboardEnabled || !inputDeviceManager.useVirtualKeyboard) {
                 contentView.height.toFloat()
+            } else {
+                iv.keyboardView.getLocationInWindow(inputViewLocation)
+                inputViewLocation[1].toFloat()
             }
+        if (contentSize[0] > 0 && contentSize[1] > 0) {
+            candidatesView?.updateParentSize(contentSize)
+        }
+    }
+
+    /**
+     * Hands the candidate window the current keyboard geometry: where it may be placed, and
+     * which part of the parent it must avoid.
+     */
+    fun refreshCandidatesGeometry() {
+        updateCandidatesParentSize()
+        syncCandidatesObstruction()
+    }
+
+    private fun updateDecorLocation() {
+        updateCandidatesParentSize()
         decorView.getLocationOnScreen(decorLocationInt)
         decorLocation[0] = decorLocationInt[0].toFloat()
         decorLocation[1] = decorLocationInt[1].toFloat()
@@ -463,13 +652,34 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     private val inputViewLocation = intArrayOf(0, 0)
 
+    fun requestInputInsetsUpdate() {
+        if (::decorView.isInitialized) {
+            decorView.requestLayout()
+        }
+    }
+
     override fun onComputeInsets(outInsets: Insets) {
         if (inputDeviceManager.useVirtualKeyboard) {
-            inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
-            outInsets.apply {
-                contentTopInsets = inputViewLocation[1]
-                visibleTopInsets = inputViewLocation[1]
-                touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
+            val currentInputView = inputView
+            val floatingBounds = Rect()
+            if (
+                currentInputView?.isFloatingKeyboardEnabled == true &&
+                currentInputView.getFloatingKeyboardBoundsInWindow(floatingBounds)
+            ) {
+                outInsets.apply {
+                    // A floating keyboard overlays the editor instead of resizing it.
+                    contentTopInsets = contentView.height
+                    visibleTopInsets = contentView.height
+                    touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                    touchableRegion.set(floatingBounds)
+                }
+            } else {
+                currentInputView?.keyboardView?.getLocationInWindow(inputViewLocation)
+                outInsets.apply {
+                    contentTopInsets = inputViewLocation[1]
+                    visibleTopInsets = inputViewLocation[1]
+                    touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
+                }
             }
         } else {
             val n = decorView.findViewById<View>(android.R.id.navigationBarBackground)?.height ?: 0
@@ -480,6 +690,17 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
             }
         }
+        if (showingDialog != null) {
+            // 弹框窗口不可获取焦点（见 showDialog），收不到自身范围以外的触摸。输入法
+            // 窗口必须整框可触摸，由弹框下方的遮罩接管空白处的点击；否则这些点击会
+            // 落到键盘上（输入字符）或穿透到后面的应用。
+            outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_FRAME
+        }
+        // This callback is the framework's, and InputView only asks for another round when the
+        // floating keyboard's bounds actually changed, so it doubles as the signal that the
+        // candidate window has to be re-placed relative to the keyboard -- and to learn the
+        // keyboard's new top when its height changed.
+        refreshCandidatesGeometry()
     }
 
     // always show InputView since we delegate CandidatesView's visibility to it
@@ -572,6 +793,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
+        // A picker is only drawn while the keyboard is up, so it has to go with it.
+        dismissShowingDialog()
         decorLocationUpdated = false
         inputView?.dismissCandidateActionMenu()
         candidatesView?.dismissCandidateActionMenu()
@@ -925,8 +1148,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
     }
 
-    internal fun updateComposingText(text: String) {
-        val ic = currentInputConnection ?: return
+    /** Returns false when there is no editor to write to, so a caller can retry later. */
+    internal fun updateComposingText(text: String): Boolean {
+        val ic = currentInputConnection ?: return false
+        // 空预编辑是常态（ASCII 直出），此时批编辑里没有任何操作，跳过两次 InputConnection 往返
+        if (text.isEmpty() && composingText.isEmpty()) return true
         ic.beginBatchEdit()
         if (composingText.isNotEmpty() || text.isNotEmpty()) {
             if (!ic.getSelectedText(0).isNullOrEmpty()) {
@@ -939,10 +1165,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         composingText = text
         ic.endBatchEdit()
+        return true
     }
 
     fun getActiveText(type: Int): String {
-        val rimeComposition = rime.run { compositionCached }
+        val rimeComposition = rime.composition
         val selected = currentInputConnection?.getSelectedText(0)?.toString()
         val commitPreview = rimeComposition.commitTextPreview
         val preedit = rimeComposition.preedit ?: ""
@@ -973,33 +1200,162 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     ): String? {
         val ic = currentInputConnection ?: return null
         var step = initialStep
-        while (true) {
+        var last: CharSequence? = null
+        // Cap the window growth. Without a bound, a very large document turns
+        // this into an unbounded main-thread IPC loop, and `step *= 2` would
+        // eventually overflow into a negative size.
+        val maxStep = 64 * 1024
+        while (step <= maxStep) {
             val text = (if (before) ic.getTextBeforeCursor(step, 0) else ic.getTextAfterCursor(step, 0)) ?: return ""
             if (text.length < step) return text.toString()
+            last = text
             step *= 2
         }
+        return last?.toString() ?: ""
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
 
     private var showingDialog: Dialog? = null
 
+    val isDialogShowing: Boolean get() = showingDialog != null
+
+    /**
+     * A transparent surface between the dialog window and the keyboard.
+     *
+     * A window that is not focusable does not receive touches outside its own bounds (the flag
+     * implies `FLAG_NOT_TOUCH_MODAL`), so a tap outside the dialog card would reach the keyboard
+     * -- typing behind the dialog -- or the app above it. This view is a child of the IME
+     * window's decor, above everything the input method draws; while it is up [onComputeInsets]
+     * makes the whole IME frame touchable, so those taps land here and cancel the dialog instead
+     * of leaking through.
+     */
+    private var dialogScrim: View? = null
+
+    /**
+     * Shows one of the theme / colour / sound / schema pickers.
+     *
+     * The dialog has to borrow this service's window token, otherwise a window owned by a service
+     * cannot be added at all. That makes it a *child* of the input method window: it is drawn just
+     * above the keyboard and it goes down together with it. That coupling is why the dialog must
+     * not be focusable.
+     *
+     * A focusable dialog pulls the window focus away from the editor, so the framework stops the
+     * input method — and a child of a stopped input method window never gets a surface, it stays
+     * in `DRAW_PENDING`. The user taps a picker key, the keyboard disappears and nothing is shown;
+     * the picker only appears once the editor is focused again and the keyboard comes back.
+     *
+     * `FLAG_NOT_FOCUSABLE` keeps the editor focused instead, so the keyboard stays up, the picker
+     * is drawn above it, and `FLAG_DIM_BEHIND` dims everything behind. Keeping the keyboard alive
+     * is what the pickers want anyway: they exist to try out a theme while typing. They carry a
+     * cancel button and no text field, so nothing here needs key input.
+     *
+     * (`FLAG_ALT_FOCUSABLE_IM` was the old flag. It is the documented way to put a dialog over the
+     * keyboard for an *activity*, but for an input method it does the opposite of what is needed:
+     * by blocking every view below it from connecting to the input method, it makes the framework
+     * stop the very keyboard the dialog is a child of.)
+     *
+     * Not being focusable also means the dialog window never sees touches outside the card; those
+     * are caught by [dialogScrim] instead.
+     */
     fun showDialog(dialog: Dialog) {
         showingDialog?.dismiss()
+        dismissDialogScrim()
+        dialog.setCanceledOnTouchOutside(true)
         dialog.window?.also {
             it.attributes.apply {
                 token = decorView.windowToken
                 type = WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
             }
             it.addFlags(
-                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_DIM_BEHIND,
             )
             it.setDimAmount(styledFloat(android.R.attr.backgroundDimAmount))
         }
+        val scrim = newDialogScrim(dialog)
         dialog.setOnDismissListener {
-            showingDialog = null
+            // Dismissal is delivered asynchronously: another dialog and its scrim may already
+            // have replaced this one by the time this listener runs.
+            if (showingDialog === dialog && !dialog.isShowing) showingDialog = null
+            if (dialogScrim === scrim) dismissDialogScrim()
         }
         dialog.show()
+        // 弹框里的第一个可聚焦视图会自动拿到焦点，系统随之画出默认焦点高亮
+        // （一层半透明黑遮罩，看起来像弹框背景发灰）。与输入视图同样的处理：
+        // 遮罩没有存在的必要，触摸交互也不依赖 view focus。
+        disableDialogFocusHighlight(dialog)
         showingDialog = dialog
+        candidatesView?.onDialogVisibilityChanged()
+        // Above the whole input view, candidate window included: anything the input method
+        // draws could otherwise consume a tap that is meant to dismiss the dialog.
+        (decorView as ViewGroup).addView(
+            scrim,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        scrim.bringToFront()
+        dialogScrim = scrim
+        requestInputInsetsUpdate()
+    }
+
+    private fun newDialogScrim(dialog: Dialog): View = View(this).apply {
+        setOnClickListener {
+            if (showingDialog === dialog) dialog.cancel()
+        }
+    }
+
+    /**
+     * Keeps the dialog's content from taking view focus.
+     *
+     * The dialog window is already `FLAG_NOT_FOCUSABLE` (see [showDialog]), but views inside it can
+     * still request focus on their own. A focused view gets the platform's default focus highlight,
+     * a dim layer that reads as a greyed-out dialog card. Nothing in these pickers (lists and
+     * buttons) needs focus -- they are operated by touch -- so the whole subtree is excluded and
+     * the highlight is switched off as well, for views that already held focus.
+     */
+    private fun disableDialogFocusHighlight(dialog: Dialog) {
+        val decor = dialog.window?.decorView as? ViewGroup ?: return
+        decor.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        decor.isFocusable = false
+        decor.isFocusableInTouchMode = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            disableDefaultFocusHighlight(decor)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun disableDefaultFocusHighlight(view: View) {
+        view.defaultFocusHighlightEnabled = false
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                disableDefaultFocusHighlight(view.getChildAt(i))
+            }
+        }
+    }
+
+    private fun dismissDialogScrim() {
+        val scrim = dialogScrim
+        if (scrim != null) {
+            dialogScrim = null
+            (scrim.parent as? ViewGroup)?.removeView(scrim)
+            requestInputInsetsUpdate()
+        }
+        // The dialog may be gone without a scrim, but the touch receiver still has to return.
+        candidatesView?.onDialogVisibilityChanged()
+    }
+
+    /**
+     * Dismisses a picker that is still up.
+     *
+     * The picker is a child of the input method window, so it is only drawn while the keyboard is
+     * up. Left alive it would stay invisible and then pop back on screen the next time the keyboard
+     * is shown, so it has to go as soon as the keyboard goes.
+     */
+    private fun dismissShowingDialog() {
+        showingDialog?.dismiss()
+        showingDialog = null
+        dismissDialogScrim()
     }
 }

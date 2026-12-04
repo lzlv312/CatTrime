@@ -141,6 +141,17 @@
     <string name="custom_sound_effect_enabled">使用自定义按键音效</string>
     <string name="enable_landscape_mode">启用横屏模式</string>
     <string name="split_space_percent">自动分割键盘比例</string>
+    <string name="floating_keyboard">悬浮键盘</string>
+    <string name="floating_keyboard_summary">将键盘显示为可移动卡片。双指拖动移动位置，双指捏合调整大小。</string>
+    <string name="floating_keyboard_width">悬浮键盘宽度</string>
+    <string name="floating_keyboard_height">悬浮键盘高度</string>
+    <string name="floating_keyboard_keep_ratio">悬浮键盘等比例缩放</string>
+    <string name="floating_keyboard_keep_ratio_summary">缩放时宽高保持同比例，键盘不变形。关闭后可分别调整宽度和高度。</string>
+    <string name="floating_keyboard_corner_radius">悬浮键盘圆角半径</string>
+    <string name="floating_keyboard_landscape">横屏时自动悬浮</string>
+    <string name="floating_keyboard_landscape_summary">横屏时自动使用悬浮键盘，不改变“悬浮键盘”开关的状态。</string>
+    <string name="floating_preedit_inset_x">悬浮编码区左右边距</string>
+    <string name="floating_keyboard_gesture_hint">悬浮键盘：双指拖动移动位置，双指捏合调整大小</string>
     <string name="setup__step_three">第 3 步</string>
     <string name="setup__request_permission_hint">当前同文需要存储权限以访问配置、使得用户容易更改。</string>
     <string name="setup__request_permission">请求存储权限</string>

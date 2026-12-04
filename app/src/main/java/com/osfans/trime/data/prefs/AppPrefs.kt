@@ -8,6 +8,7 @@ package com.osfans.trime.data.prefs
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.Keep
+import androidx.core.content.edit
 import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.ime.candidates.compact.CompactCandidateMode
@@ -82,9 +83,37 @@ class AppPrefs(
     ) : PreferenceDelegateOwner(shared) {
         companion object {
             const val PID = "general__pid"
+            const val PREVIOUS_KEYBOARD_IDS = "internal__previous_keyboard_ids"
+            const val REMEMBERED_KEYBOARD_ID = "internal__initialize_keyboard_id"
+            const val KEYBOARD_MEMORY_THEME = "internal__keyboard_memory_theme"
+            const val KEYBOARD_MEMORY_SCHEMA = "internal__keyboard_memory_schema"
         }
 
         val pid = int(PID, 0)
+        val previousKeyboardIds = string(PREVIOUS_KEYBOARD_IDS, "")
+
+        /** 用户最后显式选择的 lock 键盘，应用重启后恢复。 */
+        val rememberedKeyboardId = string(REMEMBERED_KEYBOARD_ID, "")
+
+        /** [rememberedKeyboardId] 所属的主题；换主题后需要重新按方案匹配。 */
+        val keyboardMemoryTheme = string(KEYBOARD_MEMORY_THEME, "")
+
+        /** [rememberedKeyboardId] 记录时的方案；方案变了需要重新匹配。 */
+        val keyboardMemorySchema = string(KEYBOARD_MEMORY_SCHEMA, "")
+
+        /**
+         * 一次性写入键盘记忆：id 与方案在同一个事务里落盘，
+         * 避免一次切换触发两次 [SharedPreferences.Editor.apply]。
+         */
+        fun setKeyboardMemory(
+            keyboardId: String,
+            schemaId: String?,
+        ) {
+            sharedPreferences.edit {
+                putString(REMEMBERED_KEYBOARD_ID, keyboardId)
+                if (schemaId != null) putString(KEYBOARD_MEMORY_SCHEMA, schemaId)
+            }
+        }
     }
 
     class General(
@@ -119,6 +148,16 @@ class AppPrefs(
         shared: SharedPreferences,
     ) : PreferenceDelegateOwner(shared, R.string.virtual_keyboard) {
         companion object {
+            const val FLOATING_KEYBOARD = "floating_keyboard"
+            const val FLOATING_KEYBOARD_WIDTH = "floating_keyboard_width"
+            const val FLOATING_KEYBOARD_HEIGHT = "floating_keyboard_height"
+            const val FLOATING_KEYBOARD_KEEP_RATIO = "floating_keyboard_keep_ratio"
+            const val FLOATING_KEYBOARD_CORNER_RADIUS = "floating_keyboard_corner_radius"
+            const val FLOATING_KEYBOARD_AUTO_LANDSCAPE = "floating_keyboard_auto_landscape"
+            const val FLOATING_KEYBOARD_OFFSET_X = "floating_keyboard_offset_x"
+            const val FLOATING_KEYBOARD_OFFSET_Y = "floating_keyboard_offset_y"
+
+            const val FLOATING_PREEDIT_INSET_X = "floating_preedit_inset_x"
             const val LANDSCAPE_MODE = "keyboard_landscape_mode"
             const val SPLIT_SPACE_PERCENT = "keyboard_split_space"
 
@@ -167,6 +206,85 @@ class AppPrefs(
             WIDE(R.string.wide_or_landscape),
             ALWAYS(R.string.always),
         }
+
+        val floatingKeyboard = switch(
+            R.string.floating_keyboard,
+            FLOATING_KEYBOARD,
+            false,
+            R.string.floating_keyboard_summary,
+        )
+
+        // 横屏自动悬浮：独立于 [floatingKeyboard]，只在实际横屏时额外启用悬浮，
+        // 从不改写 [floatingKeyboard] 本身——回到竖屏或重启后，竖屏是否悬浮仍
+        // 严格按用户自己的开关状态。注册顺序即设置页顺序。
+        val floatingKeyboardAutoLandscape = switch(
+            R.string.floating_keyboard_landscape,
+            FLOATING_KEYBOARD_AUTO_LANDSCAPE,
+            false,
+            R.string.floating_keyboard_landscape_summary,
+        )
+
+        /** 悬浮键盘相关设置：任一入口可能让悬浮生效时都应可调（含仅横屏自动悬浮）。 */
+        private fun floatingSettingsEnabled(): Boolean = floatingKeyboard.getValue() || floatingKeyboardAutoLandscape.getValue()
+
+        val floatingKeyboardWidth = int(
+            R.string.floating_keyboard_width,
+            FLOATING_KEYBOARD_WIDTH,
+            80,
+            // Pinching stops at FLOATING_KEYBOARD_MIN_WIDTH_DP, which on a typical phone lands
+            // around 40% of the screen's short side. Keeping the slider's floor below that means
+            // a width reached by pinching is never shown as something else in settings.
+            40,
+            100,
+            "%",
+            2,
+        ) { floatingSettingsEnabled() }
+
+        // 高度滑条的上下限与宽度一致（40-100）：等比模式下两者共享同一档位并双向
+        // 联动，范围不对称时高度档位（如 45）在旋转或联动钳制后会跑出滑条可表达的
+        // 区间，等比关系随之失效。
+        val floatingKeyboardHeight = int(
+            R.string.floating_keyboard_height,
+            FLOATING_KEYBOARD_HEIGHT,
+            80,
+            40,
+            100,
+            "%",
+            2,
+        ) { floatingSettingsEnabled() }
+        val floatingKeyboardKeepRatio = switch(
+            R.string.floating_keyboard_keep_ratio,
+            FLOATING_KEYBOARD_KEEP_RATIO,
+            false,
+            R.string.floating_keyboard_keep_ratio_summary,
+        ) { floatingSettingsEnabled() }
+
+        // 悬浮编码区左右边距：卡片宽度两侧各留出的边距，0..48dp。
+        // 上限 48：最窄卡片 160dp 时两侧共吃掉 96dp、仍留 64dp 给编码文本；再大就只会在
+        // 小卡片上把编码行挤没，在大卡片上却几乎看不出变化。设置页顺序 = 注册顺序。
+        val floatingPreeditInsetX = int(
+            R.string.floating_preedit_inset_x,
+            FLOATING_PREEDIT_INSET_X,
+            20,
+            0,
+            48,
+            "dp",
+            1,
+        ) { floatingSettingsEnabled() }
+        val floatingKeyboardOffsetX = int(FLOATING_KEYBOARD_OFFSET_X, 0)
+        val floatingKeyboardOffsetY = int(FLOATING_KEYBOARD_OFFSET_Y, 0)
+
+        // 悬浮键盘圆角半径：注册顺序即设置页顺序。0 = 直角。
+        val floatingKeyboardCornerRadius =
+            int(
+                R.string.floating_keyboard_corner_radius,
+                FLOATING_KEYBOARD_CORNER_RADIUS,
+                24,
+                0,
+                48,
+                "dp",
+                2,
+            ) { floatingSettingsEnabled() }
 
         val landscapeMode = enum(R.string.enable_landscape_mode, LANDSCAPE_MODE, LandscapeMode.NEVER)
         val splitSpacePercent = int(
@@ -352,6 +470,7 @@ class AppPrefs(
         val mode = enum(R.string.show_candidates_window, MODE, PopupCandidatesMode.DISABLED)
         val layout = enum(R.string.candidates_layout, LAYOUT, PopupCandidatesLayout.AUTOMATIC)
         val position = enum(R.string.candidates_window_position, POSITION, PopupPosition.BOTTOM_LEFT)
+
     }
 
     /**

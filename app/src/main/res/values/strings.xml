@@ -142,6 +142,17 @@
     <string name="custom_sound_effect_enabled">Use custom key sound</string>
     <string name="enable_landscape_mode">Enable Landscape Mode</string>
     <string name="split_space_percent">Auto Split Keyboard Space Ratio</string>
+    <string name="floating_keyboard">Floating keyboard</string>
+    <string name="floating_keyboard_summary">Show the keyboard as a movable card. Move it with a two-finger drag and resize it with a two-finger pinch.</string>
+    <string name="floating_keyboard_width">Floating keyboard width</string>
+    <string name="floating_keyboard_height">Floating keyboard height</string>
+    <string name="floating_keyboard_keep_ratio">Keep keyboard aspect ratio</string>
+    <string name="floating_keyboard_keep_ratio_summary">Resize without distortion: width and height stay locked to the same scale. Turn off to adjust them independently.</string>
+    <string name="floating_keyboard_corner_radius">Floating keyboard corner radius</string>
+    <string name="floating_keyboard_landscape">Auto floating in landscape</string>
+    <string name="floating_keyboard_landscape_summary">Automatically use the floating keyboard in landscape without changing the floating keyboard switch.</string>
+    <string name="floating_preedit_inset_x">Floating preedit side margin</string>
+    <string name="floating_keyboard_gesture_hint">Floating keyboard: drag with two fingers to move, pinch with two fingers to resize</string>
     <string name="setup__step_three">Setup 3</string>
     <string name="setup__request_permission_hint">Currently Trime requests storage permissions to access its configuration\nand allow users to modify easily.</string>
     <string name="setup__request_permission">Request storage permission</string>

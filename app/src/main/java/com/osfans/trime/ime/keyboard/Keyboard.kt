@@ -10,11 +10,24 @@ import android.view.KeyEvent
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.model.TextKeyboard
+import com.osfans.trime.ime.keyboard.KeyboardPrefs.isFloatingEffective
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isLandscapeMode
 import splitties.bitflags.hasFlag
 import splitties.dimensions.dp
-import kotlin.math.abs
 import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * 悬浮键区内容的统一缩放系数：宽/高档位中较小者（短边的百分比）。
+ *
+ * 键背景随卡片档位收缩，字号/偏移却来自主题的固定 sp 值——不缩放就是“背景小、文字
+ * 大”，固定偏移还会把内容顶出键帽。取两个档位中较小者，任一方向变小时内容都按它
+ * 收缩，最坏情况下也不会溢出；贴底键盘不调用它（[Keyboard.contentScale] 恒为 1）。
+ */
+internal fun floatingContentScale(
+    widthPercent: Int,
+    heightPercent: Int,
+): Float = minOf(widthPercent, heightPercent).coerceIn(0, 100) / 100f
 
 /** 從YAML中加載鍵盤配置，包含多個[按鍵][Key]。  */
 @Suppress("ktlint:standard:property-naming")
@@ -25,12 +38,40 @@ class Keyboard(
     selfConfig: TextKeyboard? = null,
 ) {
 
+    /**
+     * 构造时烘焙进键盘几何的悬浮宽/高档位（%）。
+     *
+     * 网格的像素几何（行高缩放、key.x/y）在构造时按当次档位算死，视图测量高度也来自
+     * 这套几何（KeyboardView.onMeasure 用 [height]，无视父容器规格）——档位真正的
+     * 载体是本对象而不是偏好。InputView 归一缩放时以此为基准：宽度变化触发的
+     * refreshKeyboards 会按当前偏好重新构造本对象（重新烘焙），基准随新对象走、
+     * 缩放立即归一——否则布局已烘焙新档位而 scaleY 仍持旧比例，同一档位被施加两次，
+     * 表现为松手后键盘高度被额外压扁（宽度因 scaleX 恒归一而不受影响）。
+     */
+    val bakedFloatingWidthPercent: Int = AppPrefs.defaultInstance().keyboard.floatingKeyboardWidth.getValue()
+
+    val bakedFloatingHeightPercent: Int = AppPrefs.defaultInstance().keyboard.floatingKeyboardHeight.getValue()
+
+    /**
+     * 键内容（字号、符号、偏移、间距、圆角）的统一缩放系数。
+     *
+     * 悬浮卡片的按键背景随宽/高档位收缩，而键内容的字号与偏移来自主题的固定 sp 值，
+     * 不跟着缩就会“背景小、文字大”，固定偏移还会把内容顶出键帽。系数取宽/高两个
+     * 档位中较小者（短边的百分比），任一方向更小时内容都按它收缩；贴底键盘恒为 1。
+     */
+    val contentScale: Float =
+        if (context.isFloatingEffective()) {
+            floatingContentScale(bakedFloatingWidthPercent, bakedFloatingHeightPercent)
+        } else {
+            1f
+        }
+
     /** 按鍵默認水平間距  */
     internal val horizontalGap: Int =
         intArrayOf(
             selfConfig?.horizontalGap ?: 0,
             theme.generalStyle.horizontalGap,
-        ).firstOrNull { it > 0 }?.let { context.dp(it) } ?: 0
+        ).firstOrNull { it > 0 }?.let { (context.dp(it) * contentScale).roundToInt() } ?: 0
 
     /** 默認鍵寬  */
     private val keyWidth: Int = (allowedWidth * theme.generalStyle.keyWidth / 100).toInt()
@@ -47,7 +88,7 @@ class Keyboard(
         intArrayOf(
             selfConfig?.verticalGap ?: 0,
             theme.generalStyle.verticalGap,
-        ).firstOrNull { it > 0 }?.let { context.dp(it) } ?: 0
+        ).firstOrNull { it > 0 }?.let { (context.dp(it) * contentScale).roundToInt() } ?: 0
 
     /** 默認按鍵圓角半徑  */
     val roundCorner: Float =
@@ -92,7 +133,6 @@ class Keyboard(
     val resetAsciiMode = selfConfig?.resetAsciiMode ?: true
     var lastAsciiMode: Boolean = asciiMode
 
-    val landscapeKeyboard: String? = selfConfig?.landscapeKeyboard
     private val preferredSplitPercent by AppPrefs.defaultInstance().keyboard.splitSpacePercent
     private val landscapePercent =
         intArrayOf(
@@ -110,12 +150,36 @@ class Keyboard(
         (keyWidth * SEARCH_DISTANCE).pow(2).toInt() // Square it for comparison
     val isLock = selfConfig?.lock ?: false // 切換程序時記憶鍵盤
     val asciiKeyboard: String? = selfConfig?.asciiKeyboard // 英文鍵盤
+    val navbar: Boolean = selfConfig?.navbar ?: false // 是否顯示导航栏
 
+    /**
+     * 键区高度（含悬浮档位）。悬浮卡片不使用横屏高度变体：卡片的宽度按屏幕短边换算，
+     * 横竖屏是同一物理宽度，若高度改用更矮的 keyboard_height_land，卡片就会「宽多高少」，
+     * 等比例缩放也救不回来（基准本身已经变形）。悬浮时统一取竖屏高度，卡片随方向
+     * 旋转保持完全相同的几何。
+     */
     val keyboardHeight: Int =
-        intArrayOf(
-            selfConfig?.let { getKeyboardHeightFromKeyboardConfig(it) } ?: 0,
-            getKeyboardHeightFromTheme(theme),
-        ).firstOrNull { it > 0 } ?: 0
+        context.isFloatingEffective().let { floating ->
+            val useLandscapeGeometry = context.isLandscapeMode() && !floating
+            resolvePositive(
+                selfConfig?.let {
+                    pickLandscape(it.keyboardHeight, it.keyboardHeightLand, useLandscapeGeometry)
+                },
+                pickLandscape(
+                    theme.generalStyle.keyboardHeight,
+                    theme.generalStyle.keyboardHeightLand,
+                    useLandscapeGeometry,
+                ),
+            ) { context.dp(it) }.let { resolvedHeight ->
+                val keyboardPrefs = AppPrefs.defaultInstance().keyboard
+                // 悬浮档位只作用于「有效悬浮」：横屏回落普通键盘时高度不再乘档位。
+                if (floating) {
+                    (resolvedHeight * keyboardPrefs.floatingKeyboardHeight.getValue() / 100f).toInt()
+                } else {
+                    resolvedHeight
+                }
+            }
+        }
 
     private val expandKeypressArea: Boolean by AppPrefs.defaultInstance().keyboard.expandKeypressArea
 
@@ -123,12 +187,15 @@ class Keyboard(
 
         if (selfConfig != null) {
 
-            fun firstNonZero(a: Float, b: Float, c: Float): Float = if (a != 0f) {
+            // 各级都未配置（0）时回落到 [fallback]，用于 symbol/hint 这类有内建默认偏移的属性。
+            fun firstNonZero(a: Float, b: Float, c: Float, fallback: Float = 0f): Float = if (a != 0f) {
                 a
             } else if (b != 0f) {
                 b
-            } else {
+            } else if (c != 0f) {
                 c
+            } else {
+                fallback
             }
 
             val keys = selfConfig.keys
@@ -136,7 +203,8 @@ class Keyboard(
 
             val maxColumns = if (selfConfig.columns == -1) Int.MAX_VALUE else selfConfig.columns
 
-            val isSplit = context.isLandscapeMode() && landscapePercent > 0
+            // 悬浮键盘不分割：分割比例只作用于贴边的横屏键盘。
+            val isSplit = !context.isFloatingEffective() && context.isLandscapeMode() && landscapePercent > 0
             val splitRatio = if (isSplit) landscapePercent / 100f else 0f
 
             val oneWeightWidthPx =
@@ -152,15 +220,31 @@ class Keyboard(
             var column = 0
             var rowHeight = keyHeight
             var totalKeyWidth = 0f
+            var rowIndex = 0
+
+            // 累计取整（第一遍）：每键宽度 = round(本键累计权重 × 单位宽) - round(上键累计权重 × 单位宽)。
+            // 取整误差按累计位置逐键摊开（每键最多 ±1px），不会集中到行尾键让它明显变宽；
+            // 权重合计恰为 100 的行，末键累计边缘正好落在 allowedWidth，无需再修正行尾。
+            // 第二遍必须复用同一公式，否则行归属与实际落位不一致。
+            var rowCumWeight = 0f
+            val widthUnitPx = allowedWidth.toFloat() / MAX_TOTAL_WEIGHT
+
+            // Row each key belongs to, decided once here and reused when the keys are created.
+            // Deciding twice is not equivalent: the second pass places widths computed with the
+            // split ratio and inserts the split gap, so it can wrap a key the first pass kept on
+            // the previous row -- and then index a row height that does not exist.
+            val keyRows = IntArray(keys.size)
 
             // determine row count, row heights, total row weights; does not create Key objects
-            for (key in keys) {
+            for ((keyIndex, key) in keys.withIndex()) {
 
                 // determine the width weight of this key
                 val keyWidthWeight =
                     if (key.width == 0f && key.hasClickAction) keyboardKeyWidth else key.width
 
-                val widthPx = (keyWidthWeight * allowedWidth / MAX_TOTAL_WEIGHT).toInt()
+                var widthPx =
+                    ((rowCumWeight + keyWidthWeight) * widthUnitPx).roundToInt() -
+                        (rowCumWeight * widthUnitPx).roundToInt()
 
                 // wrap to next row if column or width limit is reached
                 if (column >= maxColumns || x + widthPx > allowedWidth) {
@@ -169,7 +253,12 @@ class Keyboard(
                     x = 0
                     column = 0
                     totalKeyWidth = 0f
+                    rowIndex++
+                    rowCumWeight = 0f
+                    widthPx = (keyWidthWeight * widthUnitPx).roundToInt()
                 }
+
+                keyRows[keyIndex] = rowIndex
 
                 // first key of a row defines the row height
                 if (column == 0) {
@@ -177,6 +266,7 @@ class Keyboard(
                 }
 
                 totalKeyWidth += keyWidthWeight
+                rowCumWeight += keyWidthWeight
 
                 // only clickable keys count toward column count
                 if (key.hasClickAction) {
@@ -195,17 +285,26 @@ class Keyboard(
             // scaled row heights after fitting into keyboardHeight
             val rowHeightScaled = MutableList(rows) { 0 }
 
+            // auto_height_index：指定行吸收其余行缩放取整后的剩余高度，使总高精确等于 keyboardHeight。
+            // 负值从末尾数（-1 = 最后一行，默认值，与未配置时行为一致）；越界回落到首行/末行。
+            val autoHeightRow = when {
+                selfConfig.autoHeightIndex < 0 -> (rows + selfConfig.autoHeightIndex).coerceAtLeast(0)
+                selfConfig.autoHeightIndex >= rows -> rows - 1
+                else -> selfConfig.autoHeightIndex
+            }
+
             var remainHeight = keyboardHeight
             val scale = keyboardHeight.toFloat() / rawHeightSum
 
-            // scale row heights to keyboardHeight; last row absorbs rounding errors
-            for (i in 0 until rows - 1) {
+            for (i in 0 until rows) {
+                if (i == autoHeightRow) continue
                 val h = (rowRawHeight[i] * scale).toInt()
                 rowHeightScaled[i] = h
                 remainHeight -= h
             }
-
-            rowHeightScaled[rows - 1] = remainHeight
+            // 与旧实现一致：剩余不足 1px 时至少给 1px（原始行高为 0 的占位行除外）
+            if (remainHeight < 1 && rowRawHeight[autoHeightRow] > 0) remainHeight = 1
+            rowHeightScaled[autoHeightRow] = remainHeight
 
             var xPos = 0
             var yPos = 0
@@ -224,25 +323,27 @@ class Keyboard(
             val spacers = mutableListOf<Triple<Int, Int, Int>>()
 
             // create Key objects, assign position, size, offsets
-            for (textKey in keys) {
+            for ((keyIndex, textKey) in keys.withIndex()) {
 
                 val keyWidthWeight =
                     if (textKey.width == 0f && textKey.hasClickAction) keyboardKeyWidth else textKey.width
 
-                var widthPx = (keyWidthWeight * oneWeightWidthPx).toInt()
-
-                // wrap to next row if limits are exceeded
-                if (column >= maxColumns || xPos + widthPx > allowedWidth) {
+                // follow the row assignment of the first pass instead of re-deciding it
+                val targetRow = keyRows[keyIndex]
+                if (targetRow != row) {
                     xPos = 0
                     yPos += currentRowHeight
-                    row++
+                    row = targetRow
                     column = 0
                     rowWeightAccumulo = 0f
                     splitInserted = false
                     currentRowHeight = rowHeightScaled[row]
                 }
 
+                // 累计取整（第二遍）：与第一遍同一公式；行切换后累计权重从 0 重新起算。
+                val prevEdgePx = (rowWeightAccumulo * oneWeightWidthPx).roundToInt()
                 rowWeightAccumulo += keyWidthWeight
+                var widthPx = (rowWeightAccumulo * oneWeightWidthPx).roundToInt() - prevEdgePx
 
                 val totalWeight = rowWidthTotalWeight[row]
 
@@ -271,18 +372,17 @@ class Keyboard(
                 key.keyTextOffsetX = firstNonZero(textKey.keyTextOffsetX, selfConfig.keyTextOffsetX, theme.generalStyle.keyTextOffsetX)
                 key.keyTextOffsetY = firstNonZero(textKey.keyTextOffsetY, selfConfig.keyTextOffsetY, theme.generalStyle.keyTextOffsetY)
                 key.keySymbolOffsetX = firstNonZero(textKey.keySymbolOffsetX, selfConfig.keySymbolOffsetX, theme.generalStyle.keySymbolOffsetX)
-                key.keySymbolOffsetY = firstNonZero(textKey.keySymbolOffsetY, selfConfig.keySymbolOffsetY, theme.generalStyle.keySymbolOffsetY)
+                key.keySymbolOffsetY = firstNonZero(textKey.keySymbolOffsetY, selfConfig.keySymbolOffsetY, theme.generalStyle.keySymbolOffsetY, 2f)
                 key.keyHintOffsetX = firstNonZero(textKey.keyHintOffsetX, selfConfig.keyHintOffsetX, theme.generalStyle.keyHintOffsetX)
-                key.keyHintOffsetY = firstNonZero(textKey.keyHintOffsetY, selfConfig.keyHintOffsetY, theme.generalStyle.keyHintOffsetY)
+                key.keyHintOffsetY = firstNonZero(textKey.keyHintOffsetY, selfConfig.keyHintOffsetY, theme.generalStyle.keyHintOffsetY, -2f)
                 key.keyPressOffsetX = firstNonZero(textKey.keyPressOffsetX, selfConfig.keyPressOffsetX, theme.generalStyle.keyPressOffsetX)
                 key.keyPressOffsetY = firstNonZero(textKey.keyPressOffsetY, selfConfig.keyPressOffsetY, theme.generalStyle.keyPressOffsetY)
 
                 key.x = xPos
                 key.y = yPos
 
-                // correct minor rounding errors on the right edge
-                val rightGap = abs(allowedWidth - xPos - widthPx)
-                key.width = if (rightGap <= allowedWidth / 100) allowedWidth - xPos else widthPx
+                // 累计取整已把误差摊到各键，行尾不再拉伸；权重合计为 100 的行恰好贴边。
+                key.width = widthPx
 
                 key.height = currentRowHeight
                 key.row = row
@@ -330,24 +430,6 @@ class Keyboard(
         }
     }
 
-    private fun getKeyboardHeightFromTheme(theme: Theme): Int {
-        var keyboardHeight = theme.generalStyle.keyboardHeight
-        if (context.isLandscapeMode()) {
-            val keyboardHeightLand = theme.generalStyle.keyboardHeightLand
-            if (keyboardHeightLand > 0) keyboardHeight = keyboardHeightLand
-        }
-        return context.dp(keyboardHeight)
-    }
-
-    private fun getKeyboardHeightFromKeyboardConfig(textKeyboard: TextKeyboard): Int {
-        var keyboardHeight = textKeyboard.keyboardHeight
-        if (context.isLandscapeMode()) {
-            val keyboardHeightLand = textKeyboard.keyboardHeightLand
-            if (keyboardHeightLand > 0) keyboardHeight = keyboardHeightLand
-        }
-        return context.dp(keyboardHeight)
-    }
-
     fun setModifierKey(
         c: Int,
         key: Key?,
@@ -377,6 +459,20 @@ class Keyboard(
 
     val keys: List<Key>
         get() = mKeys
+
+    /**
+     * Re-reads the runtime options toggled by the keys of this keyboard.
+     *
+     * Blocks until rime answers, so it belongs to keyboard (re)activation, not
+     * to the draw path.
+     */
+    fun refreshToggleStates() = keys.forEach { it.refreshToggleStates() }
+
+    /** Forwards an option change reported by rime to every key. */
+    fun updateToggleState(
+        option: String,
+        value: Boolean,
+    ) = keys.forEach { it.updateToggleState(option, value) }
 
     private fun setModifier(
         mask: Int,
@@ -436,13 +532,14 @@ class Keyboard(
     }
 
     fun refreshModifier(): Boolean {
-        // 这里改为了一次性重置全部修饰键状态并返回TRUE刷新UI，可能有bug
+        // setModifier 必须先执行、再与 result 合并。写成 result 先参与的短路或，会在
+        // 第一个修饰键清除后跳过后面所有清除，导致多修饰键组合（如 shift+alt）残留高亮。
         var result = false
-        if (mShiftKey != null && !mShiftKey!!.isOn) result = result || setModifier(KeyEvent.META_SHIFT_ON, false)
-        if (mAltKey != null && !mAltKey!!.isOn) result = result || setModifier(KeyEvent.META_ALT_ON, false)
-        if (mCtrlKey != null && !mCtrlKey!!.isOn) result = result || setModifier(KeyEvent.META_CTRL_ON, false)
-        if (mMetaKey != null && !mMetaKey!!.isOn) result = result || setModifier(KeyEvent.META_META_ON, false)
-        if (mSymKey != null && !mSymKey!!.isOn) result = result || setModifier(KeyEvent.KEYCODE_SYM, false)
+        if (mShiftKey != null && !mShiftKey!!.isOn) result = setModifier(KeyEvent.META_SHIFT_ON, false) || result
+        if (mAltKey != null && !mAltKey!!.isOn) result = setModifier(KeyEvent.META_ALT_ON, false) || result
+        if (mCtrlKey != null && !mCtrlKey!!.isOn) result = setModifier(KeyEvent.META_CTRL_ON, false) || result
+        if (mMetaKey != null && !mMetaKey!!.isOn) result = setModifier(KeyEvent.META_META_ON, false) || result
+        if (mSymKey != null && !mSymKey!!.isOn) result = setModifier(KeyEvent.KEYCODE_SYM, false) || result
         return result
     }
 
