@@ -85,6 +85,7 @@ abstract class BaseInputView(
         text: String,
         view: View,
         global: Boolean,
+        onToggleFullDisplay: (() -> Unit)? = null,
     ) {
         candidateActionMenu?.dismiss()
         candidateActionMenu = null
@@ -101,6 +102,14 @@ abstract class BaseInputView(
                     .item(title, enabled = false)
                     .item(R.string.forget_this_word) {
                         rime.runIfReady { deleteCandidate(idx, global) }
+                    }
+                    .apply {
+                        // 「完整显示」只在候选窗口的长按菜单里出现（候选栏单行放不下
+                        // 展开内容），且仅当注解确实被截断且尚未展开时由调用方传入，
+                        // 见 PagedCandidatesUi.canToggleFullDisplay。
+                        if (onToggleFullDisplay != null) {
+                            item(R.string.show_full_comment) { onToggleFullDisplay.invoke() }
+                        }
                     }
                     .apply {
                         onDismiss = { if (this === candidateActionMenu) candidateActionMenu = null }
