@@ -6,6 +6,7 @@
 package com.osfans.trime.ime.bar
 
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.Size
 import android.view.View
@@ -31,6 +32,7 @@ import com.osfans.trime.data.theme.KeyActionManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.ime.bar.ui.AlwaysUi
 import com.osfans.trime.ime.bar.ui.CandidateUi
+import com.osfans.trime.ime.bar.ui.KeyboardNavBar
 import com.osfans.trime.ime.bar.ui.TabUi
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
 import com.osfans.trime.ime.candidates.compact.CompactCandidateDelegate
@@ -58,6 +60,16 @@ import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
+
+/**
+ * 「隐藏工具栏」只作用于 Always（工具栏态）；Candidate（候选态）与 Tab 态是
+ * 液态键盘等外挂窗口，都必须始终可见——候选栏藏了就无法选词，Tab 态的返回
+ * 按钮/标题栏都在工具栏上，藏了就无法从外挂窗口退出（用户实测卡死）。
+ */
+internal fun shouldShowInputBar(
+    hideToolbar: Boolean,
+    state: QuickBarStateMachine.State,
+): Boolean = !hideToolbar || state != QuickBarStateMachine.State.Always
 
 class InputBarDelegate : InputBroadcastReceiver {
     private val di = InputDependencyManager.getInstance().di
@@ -178,6 +190,16 @@ class InputBarDelegate : InputBroadcastReceiver {
         TabUi(context, theme)
     }
 
+    val navBar by lazy {
+        KeyboardNavBar(
+            context,
+            theme,
+            tabUi,
+            onAttach = { barStateMachine.push(QuickBarStateMachine.TransitionEvent.BarBoardWindowAttached) },
+            onDetach = { barStateMachine.push(QuickBarStateMachine.TransitionEvent.WindowDetached) },
+        )
+    }
+
     private val barStateMachine =
         QuickBarStateMachine.new {
             switchUiByState(it)
@@ -227,8 +249,22 @@ class InputBarDelegate : InputBroadcastReceiver {
         )
     }
 
+    /**
+     * 输入栏显隐变化（隐藏工具栏、液态/Tab 态切换）。
+     *
+     * 显隐由状态机直接写 [ViewAnimator.visibility]，没有可挂载的回调，而输入栏在
+     * [com.osfans.trime.ime.core.InputView] 里还包着一层按档位缩放的外壳——外壳必须与
+     * 输入栏同时显隐，否则隐藏工具栏后它继续占着工具栏高度，卡片顶部留下一条空白。
+     * 必须在这一刻同步而不是等下一次布局：布局中改显隐只会让当前这轮已经量过的尺寸作废。
+     */
+    var onBarVisibilityChanged: ((Int) -> Unit)? = null
+
     private fun switchUiByState(state: QuickBarStateMachine.State) {
         val index = state.ordinal
+        view.visibility =
+            if (shouldShowInputBar(hideQuickBar, state)) View.VISIBLE else View.GONE
+        onBarVisibilityChanged?.invoke(view.visibility)
+        view.background = barBackground(state)
         if (view.displayedChild == index) return
         val new = view.getChildAt(index)
         if (new != tabUi.root) {
@@ -239,30 +275,49 @@ class InputBarDelegate : InputBroadcastReceiver {
         view.displayedChild = index
     }
 
+    fun onHideInputBarChanged() {
+        switchUiByState(barStateMachine.currentState)
+    }
+
     val view by lazy {
         ViewAnimator(context).apply {
             visibility =
-                if (hideQuickBar) {
-                    View.GONE
-                } else {
+                if (shouldShowInputBar(hideQuickBar, QuickBarStateMachine.State.Always)) {
                     View.VISIBLE
+                } else {
+                    View.GONE
                 }
-            background =
-                ColorManager.getDecorDrawable(
-                    "candidate_background",
-                    "candidate_border_color",
-                    dp(theme.generalStyle.candidateBorder),
-                    dp(theme.generalStyle.candidateBorderRound),
-                )
+            background = barBackground(QuickBarStateMachine.State.Always)
             add(alwaysUi.root, lParams(matchParent, matchParent))
             add(candidateUi.root, lParams(matchParent, matchParent))
             add(tabUi.root, lParams(matchParent, matchParent))
 
             evalAlwaysUiState()
             ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)
+            // The helper keeps listeners in a static set, so it has to be
+            // released when this view leaves the window -- otherwise it keeps
+            // notifying a detached view after an input view rebuild.
+            addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+
+                    override fun onViewDetachedFromWindow(v: View) {
+                        ClipboardHelper.removeOnUpdateListener(onClipboardUpdateListener)
+                    }
+                },
+            )
             syncToolbarOptionStates()
         }
     }
+
+    private fun barBackground(@Suppress("UNUSED_PARAMETER") state: QuickBarStateMachine.State): Drawable? = // 候选行是 IME 窗口里独立于悬浮卡片的一块视图——返回 null 不会让卡片背景
+        // “透过来”，只会整条透明。任何模式（含悬浮+隐藏工具栏）都必须给出背景。
+        ColorManager.getDecorDrawable(
+            "candidate_background",
+            "candidate_border_color",
+            context.dp(theme.generalStyle.candidateBorder),
+            context.dp(theme.generalStyle.candidateBorderRound),
+        )
 
     override fun onStartInput(info: EditorInfo) {
         evalAlwaysUiState()
