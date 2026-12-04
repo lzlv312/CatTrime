@@ -321,7 +321,7 @@ class Rime :
     ): Array<CandidateProto> = withRimeContext {
         val hadComposition = getRimeRawInput().isNotEmpty()
         val asciiMode = getRimeOption("ascii_mode")
-        val asciiPunch = getRimeOption("ascii_punch")
+        val asciiPunch = getRimeOption("ascii_punct")
         val needsSwitch = asciiMode || asciiPunch
         clearRimeComposition()
         val candidates = try {
@@ -333,13 +333,13 @@ class Rime :
                 setRimeOption(ASCII_LEASE_MARKER, true)
             }
             if (asciiMode) setRimeOption("ascii_mode", false)
-            if (asciiPunch) setRimeOption("ascii_punch", false)
+            if (asciiPunch) setRimeOption("ascii_punct", false)
             readSymbolCandidates(sequence, limit)
         } finally {
             // 标记随旧引擎一起消失：引擎若被部署重建过，把英文写回去就是在制造偶发英文
             if (needsSwitch && getRimeOption(ASCII_LEASE_MARKER)) {
                 if (asciiMode) setRimeOption("ascii_mode", true)
-                if (asciiPunch) setRimeOption("ascii_punch", true)
+                if (asciiPunch) setRimeOption("ascii_punct", true)
             }
             silencingOptionMessages = false
             // 解除标记的通知照常外传，用来对齐缓存
@@ -366,18 +366,18 @@ class Rime :
 
     override suspend fun insertSymbolSequence(sequence: String) = withRimeContext<Unit> {
         val asciiMode = getRimeOption("ascii_mode")
-        val asciiPunch = getRimeOption("ascii_punch")
+        val asciiPunch = getRimeOption("ascii_punct")
         val needsSwitch = asciiMode || asciiPunch
         try {
             if (needsSwitch) setRimeOption(ASCII_LEASE_MARKER, true)
             if (asciiMode) setRimeOption("ascii_mode", false)
-            if (asciiPunch) setRimeOption("ascii_punch", false)
+            if (asciiPunch) setRimeOption("ascii_punct", false)
             clearComposition()
             simulateKeySequence(sequence)
         } finally {
             // 与预读同一判据：标记没了说明引擎换过，这时把英文写回去就是偶发英文
             if (needsSwitch && getRimeOption(ASCII_LEASE_MARKER)) {
-                if (asciiPunch) setRimeOption("ascii_punch", true)
+                if (asciiPunch) setRimeOption("ascii_punct", true)
                 // 还挂着待选编码就留在中文：英文态会把后续按键当原始输入塞进编码
                 if (asciiMode && getRimeRawInput().isEmpty()) setRimeOption("ascii_mode", true)
             }
