@@ -199,7 +199,7 @@ class Keyboard(
             }
 
             val keys = selfConfig.keys
-            val keyboardKeyWidth = selfConfig.width
+            val keyboardKeyWidth = selfConfig.width.takeIf { it > 0f } ?: theme.generalStyle.keyWidth
 
             val maxColumns = if (selfConfig.columns == -1) Int.MAX_VALUE else selfConfig.columns
 
