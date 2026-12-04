@@ -60,7 +60,7 @@
     <string name="sync_user_data_immediately">立即同步使用者資料</string>
     <string name="reset_success">回廠成功</string>
     <string name="reset_failure">回廠失敗</string>
-    <string name="deploy_progress">正在部署…</string>
+    <string name="deploy_progress">正在部署…大型詞庫可能需要數分鐘。</string>
     <string name="other_ime">其他輸入法</string>
     <string name="ui_mode">使用者界面模式</string>
     <string name="advanced">高級</string>
@@ -134,7 +134,7 @@
     <string name="crash_logs">當機紀錄檔</string>
     <string name="real_time_logs">即時紀錄檔</string>
     <string name="real_time_logs_clear">清除所有紀錄檔</string>
-    <string name="real_time_logs_confirm">要清除有紀錄檔嗎？(此動作不能復原)</string>
+    <string name="real_time_logs_confirm">要清除所有紀錄檔嗎？（此動作不能復原）</string>
     <string name="clear">清除畫面</string>
     <string name="developer">開發者</string>
     <string name="exception_logcat_created">Logcat 行程已建立</string>
@@ -257,7 +257,7 @@
     <string name="horizontal_candidate_auto_fill">按需填充寬度</string>
     <string name="horizontal_candidate_always_fill">總是填充寬度</string>
     <string name="max_span_count">每行最大候選詞數</string>
-    <string name="max_span_count_landscape">每行最大候選詞數(橫屏)</string>
+    <string name="max_span_count_landscape">每行最大候選詞數（橫屏）</string>
     <string name="user_dictionary">使用者詞典</string>
     <string name="exported_n_entries">已匯出 %1$d 個詞條</string>
     <string name="backed_up_x_to_sync_dir">已備份 %1$s 到同步目錄</string>
@@ -288,4 +288,15 @@
     <string name="word_segment">分词</string>
     <string name="star_success">收藏成功</string>
     <string name="ignore_system_gesture_insets">忽略系統手勢插邊</string>
+    <string name="settings_group_data">語言與資料</string>
+    <string name="settings_group_experience">外觀與體驗</string>
+    <string name="settings_schemata_summary">選擇並管理目前啟用的輸入方案</string>
+    <string name="settings_user_dictionary_summary">查看並維護你的個人詞條</string>
+    <string name="settings_profile_summary">資料目錄、同步與維護</string>
+    <string name="settings_general_summary">調整輸入法的基礎行為</string>
+    <string name="settings_virtual_keyboard_summary">按鍵、手勢、聲音與觸覺回饋</string>
+    <string name="settings_candidates_window_summary">候選列顯示、分頁與版面配置</string>
+    <string name="settings_theme_summary">配色、版面配置與鍵盤外觀</string>
+    <string name="settings_clipboard_summary">剪貼簿歷史與保留規則</string>
+    <string name="settings_advanced_summary">顯示模式與進階選項</string>
 </resources>

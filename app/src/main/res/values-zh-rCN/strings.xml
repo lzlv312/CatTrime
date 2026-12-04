@@ -41,7 +41,7 @@
     <string name="sync_user_data_immediately">立即同步用户数据</string>
     <string name="reset_success">重置成功</string>
     <string name="reset_failure">重置失败</string>
-    <string name="deploy_progress">正在部署…</string>
+    <string name="deploy_progress">正在部署…大型词库可能需要数分钟。</string>
     <string name="other_ime">其他输入法</string>
     <string name="ui_mode">用户界面模式</string>
     <string name="advanced">高级</string>
@@ -114,7 +114,7 @@
     <string name="crash_logs">崩溃日志</string>
     <string name="real_time_logs">实时日志</string>
     <string name="real_time_logs_clear">清除所有日志</string>
-    <string name="real_time_logs_confirm">要清除有日志吗？(此动作不能复原)</string>
+    <string name="real_time_logs_confirm">要清除所有日志吗？（此动作不能复原）</string>
     <string name="app_crash">应用程序崩溃了</string>
     <string name="exception_logcat_created">Logcat 进程已创建</string>
     <string name="app_crash_message">抱歉，但我们提供了日志以供调查。</string>
@@ -256,7 +256,7 @@
     <string name="horizontal_candidate_auto_fill">按需填充宽度</string>
     <string name="horizontal_candidate_always_fill">总是填充宽度</string>
     <string name="max_span_count">每行最大候选词数</string>
-    <string name="max_span_count_landscape">每行最大候选词数(横屏)</string>
+    <string name="max_span_count_landscape">每行最大候选词数（横屏）</string>
     <string name="user_dictionary">用户词典</string>
     <string name="exported_n_entries">已导出 %1$d 个词条</string>
     <string name="backed_up_x_to_sync_dir">已备份 %1$s 到同步目录</string>
@@ -287,4 +287,15 @@
     <string name="word_segment">分词</string>
     <string name="star_success">收藏成功</string>
     <string name="ignore_system_gesture_insets">忽略系统手势边衬区</string>
+    <string name="settings_group_data">语言与数据</string>
+    <string name="settings_group_experience">外观与体验</string>
+    <string name="settings_schemata_summary">选择并管理当前启用的输入方案</string>
+    <string name="settings_user_dictionary_summary">查看并维护你的个人词条</string>
+    <string name="settings_profile_summary">数据目录、同步与维护</string>
+    <string name="settings_general_summary">调整输入法的基础行为</string>
+    <string name="settings_virtual_keyboard_summary">按键、手势、声音与触感反馈</string>
+    <string name="settings_candidates_window_summary">候选栏显示、分页与布局</string>
+    <string name="settings_theme_summary">配色、布局与键盘外观</string>
+    <string name="settings_clipboard_summary">剪贴板历史与保留规则</string>
+    <string name="settings_advanced_summary">显示模式与高级选项</string>
 </resources>
