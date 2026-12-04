@@ -4,6 +4,9 @@
  */
 @file:Suppress("UnstableApiUsage")
 
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
 plugins {
     id("com.osfans.trime.app-convention")
     id("com.osfans.trime.native-app-convention")
@@ -22,10 +25,10 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.osfans.trime"
+        applicationId = "com.osfans.trime.beta"
         minSdk = 21
         targetSdk = 36
-        versionCode = 20260901
+        versionCode = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE).toInt()
         versionName = "3.3.12"
 
         multiDexEnabled = true
@@ -47,6 +50,16 @@ android {
         resValues = true
     }
 
+    // Reuse this checkout's debug key so updates keep the tablet's app data.
+    rootProject.file(".android-user-home/debug.keystore").takeIf { it.isFile }?.let { keystore ->
+        signingConfigs.getByName("debug").apply {
+            storeFile = keystore
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -64,11 +77,21 @@ android {
                         keyPassword = project.signKeyPwd
                     }
                 }
+            buildConfigField("String", "BUILD_TYPE", "\"beta\"") // 将release改为beta
 
             resValue("string", "trime_app_name", "@string/app_name_release")
         }
         debug {
             applicationIdSuffix = ".debug"
+
+            // Keep the installable development build debuggable while compiling the
+            // CPU-heavy librime deployer with release optimizations. Without this,
+            // large schemas such as Wanxiang can take several minutes to deploy.
+            externalNativeBuild {
+                cmake {
+                    arguments("-DTRIME_OPTIMIZED_DEBUG=ON")
+                }
+            }
 
             resValue("string", "trime_app_name", "@string/app_name_debug")
         }
@@ -152,6 +175,7 @@ dependencies {
     implementation(libs.androidx.room.paging)
     implementation(libs.androidx.viewpager2)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.material)
     implementation(libs.flexbox)
     implementation(libs.bravh)
     implementation(libs.timber)
