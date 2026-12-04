@@ -11,22 +11,24 @@ import android.provider.DocumentsContract
 import android.view.ViewGroup
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.R
 import com.osfans.trime.daemon.launchOnReady
+import com.osfans.trime.data.backup.BackupRestoreDialog
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
+import com.osfans.trime.ui.common.materialAlertDialogBuilder
 import com.osfans.trime.ui.common.withLoadingDialog
 import com.osfans.trime.ui.main.MainViewModel
 import com.osfans.trime.util.ResourceUtils
 import com.osfans.trime.util.addCategory
 import com.osfans.trime.util.addPreference
+import com.osfans.trime.util.buildDocumentsProviderIntent
 import com.osfans.trime.util.customFormatTimeInDefault
 import com.osfans.trime.util.getFileFromUri
 import com.osfans.trime.util.getUriForFile
@@ -60,6 +62,8 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
     private val lastSyncTime by prefs.lastBackgroundSyncTime
     private val lastSyncStatus by prefs.lastBackgroundSyncStatus
 
+    private val backupRestoreDialog = BackupRestoreDialog(this)
+
     private val onBackgroundSyncEnable = PreferenceDelegate.OnChangeListener<Boolean> { _, v ->
         editSyncIntervalPreference.isEnabled = v
     }
@@ -82,6 +86,7 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        backupRestoreDialog.setupLaunchers()
         prefs.periodicBackgroundSync.registerOnChangeListener(onBackgroundSyncEnable)
         prefs.periodicBackgroundSyncInterval.registerOnChangeListener(onSyncIntervalChange)
         prefs.userDataDir.registerOnChangeListener(onUserDataDirChange)
@@ -150,7 +155,7 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                                     },
                                 )
                             }
-                            AlertDialog.Builder(ctx)
+                            ctx.materialAlertDialogBuilder()
                                 .setTitle(R.string.user_data_dir)
                                 .setView(dialogContent)
                                 .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -218,11 +223,20 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
             }
             addCategory(R.string.maintenance) {
                 isIconSpaceReserved = false
+                addPreference(
+                    title = getString(R.string.browse_app_data_dir),
+                    summary = DataManager.sharedDataDir.parentFile?.absolutePath ?: "",
+                ) {
+                    runCatching {
+                        ctx.startActivity(buildDocumentsProviderIntent())
+                    }.onFailure {
+                        ctx.toast(R.string.browse_app_data_dir_failed)
+                    }
+                }
                 addPreference(R.string.reset, R.string.reset_hint) {
                     val items = ctx.assets.list("shared") ?: return@addPreference
                     val checked = BooleanArray(items.size) { false }
-                    AlertDialog
-                        .Builder(context)
+                    ctx.materialAlertDialogBuilder()
                         .setTitle(R.string.reset)
                         .setMultiChoiceItems(items, checked) { _, id, isChecked ->
                             checked[id] = isChecked
@@ -245,6 +259,15 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                                 ctx.toast((if (res) R.string.reset_success else R.string.reset_failure))
                             }
                         }.show()
+                }
+            }
+            addCategory(R.string.backup_and_restore) {
+                isIconSpaceReserved = false
+                addPreference(R.string.backup, R.string.backup_hint) {
+                    backupRestoreDialog.showBackupDialog()
+                }
+                addPreference(R.string.restore, R.string.restore_hint) {
+                    backupRestoreDialog.showRestoreDialog()
                 }
             }
         }
