@@ -12,27 +12,28 @@ import com.osfans.trime.R
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.FontManager
 import com.osfans.trime.data.theme.Theme
+import com.osfans.trime.ime.core.VisualCenterTextView
 import com.osfans.trime.ime.keyboard.GestureFrame
 import splitties.dimensions.dp
 import splitties.resources.drawable
 import splitties.views.dsl.constraintlayout.bottomOfParent
-import splitties.views.dsl.constraintlayout.centerVertically
 import splitties.views.dsl.constraintlayout.constraintLayout
 import splitties.views.dsl.constraintlayout.endOfParent
 import splitties.views.dsl.constraintlayout.lParams
+import splitties.views.dsl.constraintlayout.topOfParent
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.imageView
 import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.matchParent
-import splitties.views.dsl.core.textView
+import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
 import splitties.views.imageDrawable
 import splitties.views.setPaddingDp
 
 class ClipboardBeanUi(override val ctx: Context, private val theme: Theme) : Ui {
     val textView =
-        textView {
+        view(::VisualCenterTextView) {
             minLines = 1
             maxLines = 4
             textSize = 14f
@@ -56,7 +57,7 @@ class ClipboardBeanUi(override val ctx: Context, private val theme: Theme) : Ui 
             add(
                 textView,
                 lParams(matchParent, wrapContent) {
-                    centerVertically()
+                    topOfParent()
                 },
             )
             add(
