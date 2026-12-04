@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 name: Commit
-on: [push]
+on:
+  push:
+    branches:
+      - '**'
 
 env:
   CI_NAME: Commit CI
@@ -104,3 +107,7 @@ jobs:
           path: app/build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib/*
           # keep 90 days
           retention-days: 90
+
+      - name: Stop Gradle daemon
+        if: always()
+        run: ./gradlew --stop
