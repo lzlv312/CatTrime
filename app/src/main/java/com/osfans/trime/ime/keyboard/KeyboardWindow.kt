@@ -250,7 +250,23 @@ class KeyboardWindow :
                 }
             }
 
-        val totalPadding = padding * 2
+        // 横屏不参与单手模式
+        val oneHandState = if (isPortrait) {
+            AppPrefs.defaultInstance().keyboard.oneHandMode.getValue()
+        } else {
+            AppPrefs.Keyboard.OneHandMode.DISABLE
+        }
+
+        // 单手边距是在 keyboard_padding 之上叠加的额外留白，而非替换它：
+        // keyboard_padding 为曲面屏等场景预留，任何模式下都必须保留。
+        val extraLeft = theme.generalStyle.keyboardPaddingLeft.takeIf {
+            oneHandState == AppPrefs.Keyboard.OneHandMode.RIGHT && it > 0
+        } ?: 0
+        val extraRight = theme.generalStyle.keyboardPaddingRight.takeIf {
+            oneHandState == AppPrefs.Keyboard.OneHandMode.LEFT && it > 0
+        } ?: 0
+
+        val totalPadding = padding * 2 + extraLeft + extraRight
 
         val safeWidth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val windowMetrics = context.windowManager.maximumWindowMetrics

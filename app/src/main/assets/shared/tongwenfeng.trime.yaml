@@ -51,6 +51,8 @@ style:
   latin_font: latin.ttf #西文本体
   keyboard_height: 250 #锁定键盘高度，避免切换时键盘高度变化而造成闪烁
   keyboard_height_land: 200 #锁定横屏下键盘高度，避免切换时键盘高度变化而造成闪烁
+  keyboard_padding_left: 40 #竖屏屏模式下，右手键盘布局，屏幕左侧与键盘的距离（*）
+  keyboard_padding_right: 40 #竖屏屏模式下，左手键盘布局，屏幕右侧与键盘的距离（*） 
   popup_font: latin.ttf #按键提示字体
   popup_width: 38 #按键提示宽度
   popup_height: 48 #按键提示高度
@@ -1075,6 +1077,15 @@ tool_bar:
   buttons: [ *hide_button, *emoji_button, *clipboard_button, *edit_button, *ascii_mode_button, *full_shape_button ]
 
 #键盘布局
+# - 对于label_symbol 和 hint（*）：
+# - 支持单独调整外观属性，非同种标签可嵌套使用：
+#   <l>文本左对齐</l>
+#   <r>文本右对齐</r>
+#   <b>文本加粗</b>
+#   <s=scale>字体缩放(浮点)</s>
+#   <c=color>文本颜色(含主题配色fallback)</c>
+#   <h=scale>字体行高(浮点)，块级元素，强制换行</h>
+# - 转义字符支持：\<, \>, \\, 换行符 \n(可添加空白行)
 preset_keyboards:
   default:
     author: "暖暖"
@@ -4062,6 +4073,10 @@ preset_keys:
   Settings: {label: 设置, functional: false, send: SETTINGS}
   hide_key_symbol: {label: 隐藏符号, send: FUNCTION, command: switch_hide_key_symbol}
   hide_key_hint: {label: 隐藏注解, send: FUNCTION, command: switch_hide_key_hint}
+  hide_input_bar: {label: 隐藏工具栏, send: FUNCTION, command: switch_hide_input_bar}
+  candidates_window_mode: {label: 切换候选窗口, send: FUNCTION, command: switch_candidates_window}
+  floating_keyboard_mode: {label: 切换悬浮键盘, send: FUNCTION, command: switch_floating_keyboard}
+  one_hand_switch: {label: 单手模式, send: FUNCTION, command: switch_one_hand_mode}
   # trime命令
   Date: {label: 日期, send: FUNCTION, command: date, option: " yyyy-MM-dd "}
   Time: {label: 時間, send: FUNCTION, command: date, option: "HH:mm:ss"} #時間： date 格式
@@ -4080,6 +4095,8 @@ preset_keys:
   Left1: {label: '⇦', send: Control+Left, repeatable: true, functional: false}
   Right1: {label: '⇨', send: Control+Right, repeatable: true, functional: false}
   Shift_L2: {label: 选择, preview: '⇪', functional: false, send: Shift_L}
+
+  RestartRime: {label: 重启, send: FUNCTION, command: apply, option: "RESTART_RIME"}
 
   # 22自定义功能键
   Keyboard_fbjzj: {label: 助记, functional: false, send: Eisu_toggle, select: fbjzj}
@@ -4182,6 +4199,7 @@ preset_keys:
   Zcj: {label: 单字, functional: false, text: "{Home}{Right}{Right}"}
   Tab: {label: 字词, send: Tab}
   Tab1: {label: Tab, functional: false, send: Tab}
+  TabChar: { label: '⇥', commit: "\t" } #Tab字符
   space_R: {label: "風二十二键", functional: false, send: Eisu_toggle, select: letter}
   space_R1: {label: "EN", functional: false, send: Eisu_toggle, select: letter}
   space_R2: {label: "中", functional: false, send: Eisu_toggle, select: fbj}
