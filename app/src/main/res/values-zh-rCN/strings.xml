@@ -55,6 +55,13 @@
     <string name="clipboard_limit">剪贴板历史记录上限</string>
     <string name="clipboard_compare_rules">剪贴板去重规则</string>
     <string name="clipboard_output_rules">剪贴板过滤规则</string>
+    <string name="clipboard_extract_rules">剪贴板提取规则</string>
+    <string name="clipboard_extract_rules_hint">一行一条正则表达式。可用 Tab 分隔并写模板（如 $1）指定插入内容，默认插入整条匹配；模板支持 $0、$1 和 ${name}。</string>
+    <string name="extract">提取</string>
+    <string name="no_extraction_results">未找到匹配内容</string>
+    <string name="select_extracted_content">选择提取内容</string>
+    <string name="invalid_extract_rules">提取规则有误</string>
+    <string name="invalid_rule_line">第 %1$d 行：%2$s</string>
     <string name="clipboard_suggestion">显示剪贴板提示</string>
     <string name="clipboard_suggestion_timeout">剪贴板提示超时</string>
     <string name="deploy_finish">部署完成</string>
@@ -133,6 +140,8 @@
     <string name="licenses_of_third_party_libraries">第三方软件库许可证</string>
     <string name="clipboard">剪贴板</string>
     <string name="collection">收藏夹</string>
+    <string name="add_to_collection">添加到收藏夹</string>
+    <string name="add_to_collection_hint">在此处输入收藏内容</string>
     <string name="simple_key_unpin">取消置顶</string>
     <string name="simple_key_pin">置顶</string>
     <string name="delete_all">删除全部</string>
