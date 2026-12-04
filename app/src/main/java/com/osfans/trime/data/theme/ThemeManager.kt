@@ -62,6 +62,14 @@ object ThemeManager {
 
     val prefs = AppPrefs.defaultInstance().registerProvider(::ThemePrefs)
 
+    /**
+     * 提前注册主题偏好 provider。
+     *
+     * 偏好校验（如备份还原）只认已注册的 provider，而 [prefs] 要到首次访问时才注册；
+     * 设置页可能在从未触达主题模块的进程里直接还原备份，届时主题相关键会被当作未知键跳过。
+     */
+    fun registerPreferenceProvider(): ThemePrefs = prefs
+
     private data class ResolvedTheme(
         val configId: String,
         val theme: Theme,
