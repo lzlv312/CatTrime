@@ -203,6 +203,8 @@ class Rime {
     rime->finalize();
   }
 
+  void joinMaintenance() { rime->join_maintenance_thread(); }
+
   bool sync() {
     session_.reset();
     return rime->sync_user_data();
@@ -262,6 +264,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_startupRime(
     env->SetObjectArrayElement(vararg, 0, JString(env, message_value));
     env->CallStaticVoidMethod(GlobalRef->Rime, GlobalRef->HandleRimeMessage,
                               type, *vararg);
+    // A Java exception left pending on this attached thread would silently
+    // break every later notification, so report and clear it here.
+    if (env->ExceptionCheck()) {
+      env->ExceptionDescribe();
+      env->ExceptionClear();
+    }
   };
 
   Rime::Instance().startup(full_check, notificationHandler);
@@ -270,6 +278,14 @@ extern "C" JNIEXPORT void JNICALL Java_com_osfans_trime_core_Rime_startupRime(
 extern "C" JNIEXPORT void JNICALL
 Java_com_osfans_trime_core_Rime_exitRime(JNIEnv *env, jclass /* thiz */) {
   Rime::Instance().exit();
+}
+
+// librime only hands out sessions once the maintenance thread returns, so
+// waiting for it beats guessing how long a deploy takes
+extern "C" JNIEXPORT void JNICALL
+Java_com_osfans_trime_core_Rime_joinRimeMaintenanceThread(JNIEnv *env,
+                                                          jclass /* thiz */) {
+  Rime::Instance().joinMaintenance();
 }
 
 // deployment
