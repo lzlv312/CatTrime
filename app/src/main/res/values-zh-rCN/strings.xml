@@ -173,6 +173,7 @@
     <string name="no_effect_to_select">当前没有按键音效可选择。</string>
     <string name="setup_channel">设置向导</string>
     <string name="forget_this_word">忘记该词</string>
+    <string name="show_full_comment">完整显示</string>
     <string name="synchronization">同步</string>
     <string name="periodic_background_sync_interval">后台同步时间间隔（以分钟为单位）</string>
     <string name="candidates_window">候选窗口</string>
@@ -190,6 +191,16 @@
     <string name="top_left">左上</string>
     <string name="top_right">右上</string>
     <string name="candidates_window_position">候选词窗口位置</string>
+    <string name="candidates_preedit_position">候选预编辑位置</string>
+    <string name="preedit_position_top">顶部</string>
+    <string name="preedit_position_bottom">底部</string>
+    <string name="candidates_window_background_alpha">候选窗口背景不透明度</string>
+    <string name="candidates_item_background">候选项背景色</string>
+    <string name="candidates_item_background_summary">同时给除首个高亮项之外的候选项填充背景色（使用主题分隔线色）</string>
+    <string name="candidates_item_spacing">候选项间隔</string>
+    <string name="candidates_item_background_alpha">候选项背景不透明度</string>
+    <string name="candidates_row_limit">候选行超出隐藏（长按可完整显示）</string>
+    <string name="candidates_row_limit_unit">行</string>
     <string name="deploy_failure">部署失败</string>
     <string name="view_deploy_failure_log">部署失败。点此查看错误日志。</string>
     <string name="hide_input_bar">隐藏输入工具栏</string>
@@ -208,6 +219,7 @@
     <string name="automatic">自动</string>
     <string name="horizontal">横向</string>
     <string name="vertical">纵向</string>
+    <string name="horizontal_reverse">横向倒序</string>
     <string name="vertical_reverse">纵向倒序</string>
     <string name="ascii_switch_tips">切换中英文模式时显示提示</string>
     <string name="key_double_tap_timeout">按键双击超时</string>
