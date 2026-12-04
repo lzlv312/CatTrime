@@ -43,6 +43,7 @@ git diff --name-status a5f6f74e HEAD   # 全量
 
 - **不要本地跑 Gradle/Android 编译**（本机环境限制）。验证走 CI（`.github/workflows/release-ci.yml`）+ 实机。
 - 原生补丁在 `patches/`，用 `make patch-apply` 应用；**补丁文件必须计入 `build-logic/.../NativeCacheHashPlugin.kt` 的哈希**，否则 CI 的 prebuilt 原生缓存会跳过补丁。
+- OpenCC 词典由宿主机 CMake 生成（见 §17），需要 cmake/ninja/python3；产物在 `app/src/main/assets/shared/opencc`（已 gitignore）。
 - CI 读取 `CHANGELOG.md` 最新版本号作为 `fromTag`；release 仅编译 arm64-v8a；Beta 版与正式版共存（applicationId/后缀见 `app/build.gradle.kts`）。
 
 ## 路径速记
@@ -113,11 +114,15 @@ git diff --name-status a5f6f74e HEAD   # 全量
 
 `VAR_LENGTH` 布局类型（L0 自动落第一个分类）、顶部导航栏（固定键可放入）、Tabs 置底、操作按钮样式。
 
-- `J/ime/symbol/LiquidWindow.kt`、`LiquidLayout.kt`、`LiquidAdapter.kt`、`LiquidData.kt`
+- `J/ime/symbol/LiquidWindow.kt`、`LiquidLayout.kt`、`LiquidAdapter.kt`、`LiquidItemUi.kt`、`LiquidData.kt`
 - `J/ime/bar/ui/LiquidKeyboardNavBar.kt`（新）
 - `J/data/theme/model/LiquidKeyboard.kt`
 
 **要点**：行高靠 chip 内 4dp（禁 `margin_x`、禁组名 matchParent）；高亮底画在内层 pill；`SINGLE ↔ VAR_LENGTH` 切换必须换掉 LayoutManager（Flexbox 按位置缓存清不掉）。
+
+**横向滑动切 tab（2026-12）**：内容区 RecyclerView 上挂 `GestureDetector`（`attachTabSwipe`），只旁听不拦截（`SimpleOnItemTouchListener` 恒返回 false），滑动距离/甩动速度横向占优才触发；主层 ±1 走 `setDataByIndex`，分类层 ±1 走 `openGroup`，边界钳制。分类符号异步取回带 `groupRequestId`，晚到的旧结果不再覆盖当前屏。
+
+**fixed 键 `ic@` 图标（2026-12）**：`LiquidItemUi.setLabel()` 识别 `ic@` 前缀，用 `IconicsDrawable`（`keyTextSize`、`key_text_color` 滤镜）替换文本；navbar 模式沿用 `ToolButton`（本就支持 `ic@`）。图标名只写图标后缀，如 `label: ic@arrow-left`。
 
 ## §8 备份与还原（my-mod-BackupRestore）
 
@@ -275,6 +280,22 @@ Android 12+ 动态取色（跟随系统深浅色）、IME overlay 弹出菜单�
 | 修复多修饰键清除短路：先执行 `setModifier` 再合并结果，shift/alt/ctrl 组合按下字母后不再残留高亮 | `J/ime/keyboard/Keyboard.kt`（`refreshModifier`） |
 
 **要点**：`refreshModifier` 的旧写法让第一个修饰键清掉后短路跳过其余修饰键，现象是组合键打字后某个修饰键仍高亮、要到下一次按键才释放；触摸高亮状态来自 `Keyboard.modifier` 位，与目标应用是否接受该组合键无关。
+
+## §17 OpenCC 依赖迁移（2026-12）
+
+OpenCC 不再作为顶层子模块，改用 librime 自带的 `app/src/main/jni/librime/deps/opencc`（ver.1.4.2），词典改由**宿主机 CMake 构建**生成后再进 assets。
+
+- 删除：`app/src/main/jni/OpenCC` 子模块与 `.gitmodules` 条目
+- `app/src/main/jni/CMakeLists.txt`：`add_subdirectory(librime/deps/opencc)`，并把 `data`、`src/tools` 目录设为 `EXCLUDE_FROM_ALL`（Android 交叉编译不能跑 `opencc_dict`/`opencc`）
+- `app/src/main/jni/cmake/OpenccWorkarounds.cmake`：头文件源路径改为 `librime/deps/opencc/src/*.hpp`
+- `build-logic/convention/src/main/kotlin/OpenCCDataPlugin.kt`：重写为 host 构建（configure → `opencc_dict`/`Dictionaries` → `data/cmake_install.cmake` 安装到私有前缀 → Sync 进 `assets/shared/opencc`），并校验 config 引用的词典齐全；扩展 `openccData`（`HOST_CMAKE`/`HOST_NINJA`/`HOST_PYTHON`/`OPENCC_DICT_FORMAT`）
+- `ProjectExtensions.kt`：新增 `androidSdkDirectory`，`runCmd` 忽略非零退出码
+- `NativeAppConventionPlugin.kt`：`OPENCC_VERSION` 取自 `librime/deps/opencc`
+- `NativeCacheHashPlugin.kt`：保留 `patches/` 哈希（未照搬 develop 的删除），并把嵌套的 `librime/deps/opencc` 指针计入原生缓存键
+- `J/data/opencc/OpenCCDictManager.kt`：`buildOpenCCDict` 仅在目标 `.ocd2` 缺失或比 `.txt` 旧时转换，避免旧版残留 `.txt` 覆盖新部署
+- JNI 修复：`jni-utils.h` 的 `JEnv` 记录 attach 所有权并在析构时 detach；`objconv.h` 用 `JRef<jstring>` 释放 `GetObjectArrayElement` 局部引用
+
+**要点**：`deps/opencc` 是 librime 的嵌套子模块，clone 后需 `git submodule update --init --recursive`；host 构建需要 cmake（SDK 自带的亦可）、ninja、python3，CI 四个工作流均满足。
 
 ## 设计约束速记（改之前先看）
 

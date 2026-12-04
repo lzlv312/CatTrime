@@ -64,12 +64,14 @@ class LiquidLayout(
                         // 确保文本居中显示
                         ui.mainText.gravity = gravityCenter
 
-                        // 设置显示文本：优先使用 label，其次使用 presetKeys 的 label，最后使用 keyName
-                        ui.mainText.text = when {
-                            keyItem.label.isNotEmpty() -> keyItem.label
-                            keyName.isNotEmpty() -> theme.presetKeys[keyName]?.label ?: ""
-                            else -> ""
-                        }
+                        // 设置显示内容：优先使用 label，其次使用 presetKeys 的 label；ic@ 前缀渲染为内置图标
+                        ui.setLabel(
+                            when {
+                                keyItem.label.isNotEmpty() -> keyItem.label
+                                keyName.isNotEmpty() -> theme.presetKeys[keyName]?.label ?: ""
+                                else -> ""
+                            },
+                        )
 
                         // 应用自定义内边距：支持四个方向
                         keyItem.padding?.let { insets ->

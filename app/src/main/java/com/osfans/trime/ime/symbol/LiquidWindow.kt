@@ -5,8 +5,12 @@
 
 package com.osfans.trime.ime.symbol
 
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.flexbox.FlexDirection
 import com.google.android.flexbox.FlexWrap
 import com.google.android.flexbox.FlexboxLayoutManager
@@ -28,6 +32,7 @@ import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.ime.window.ResidentWindow
 import org.kodein.di.instance
 import splitties.dimensions.dp
+import kotlin.math.abs
 
 class LiquidWindow :
     BoardWindow.BarBoardWindow(),
@@ -51,6 +56,9 @@ class LiquidWindow :
 
     /** 分类层的当前位置；小于 0 表示还在主 tab 层。 */
     private var currentGroupIndex: Int = -1
+
+    /** 分类符号异步取回的序号，晚到的旧结果不再覆盖当前屏。 */
+    private var groupRequestId = 0
 
     /** 面板借来的英文态：只在英文模式进场时持有，还掉或引擎重建即结束。 */
     private var asciiLeaseHeld = false
@@ -113,6 +121,87 @@ class LiquidWindow :
         recyclerView.apply {
             layoutManager = newLayoutManager(justifyContentOf(currentDataType))
             this.adapter = this@LiquidWindow.adapter
+            attachTabSwipe(this)
+        }
+    }
+
+    /** 横向滑动切换 tab；分类层则切换分类。只旁听手势，不拦截滚动与点击。 */
+    private fun attachTabSwipe(view: RecyclerView) {
+        val config = ViewConfiguration.get(context)
+        val switchDistance = config.scaledTouchSlop * 4f
+        var totalX = 0f
+        var totalY = 0f
+        var handled = false
+        val detector =
+            GestureDetector(
+                context,
+                object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onDown(e: MotionEvent): Boolean {
+                        totalX = 0f
+                        totalY = 0f
+                        handled = false
+                        return false
+                    }
+
+                    override fun onScroll(
+                        e1: MotionEvent?,
+                        e2: MotionEvent,
+                        distanceX: Float,
+                        distanceY: Float,
+                    ): Boolean {
+                        if (handled) return false
+                        totalX += distanceX
+                        totalY += distanceY
+                        if (abs(totalX) >= switchDistance && abs(totalX) > abs(totalY) * 1.5f) {
+                            handled = true
+                            switchTabByDirection(if (totalX > 0) 1 else -1)
+                        }
+                        return false
+                    }
+
+                    override fun onFling(
+                        e1: MotionEvent?,
+                        e2: MotionEvent,
+                        velocityX: Float,
+                        velocityY: Float,
+                    ): Boolean {
+                        if (handled) return false
+                        if (abs(velocityX) > abs(velocityY) * 1.5f &&
+                            abs(velocityX) > config.scaledMinimumFlingVelocity
+                        ) {
+                            handled = true
+                            switchTabByDirection(if (velocityX < 0) 1 else -1)
+                            return true
+                        }
+                        return false
+                    }
+                },
+            )
+        view.addOnItemTouchListener(
+            object : RecyclerView.SimpleOnItemTouchListener() {
+                override fun onInterceptTouchEvent(
+                    rv: RecyclerView,
+                    e: MotionEvent,
+                ): Boolean {
+                    detector.onTouchEvent(e)
+                    return false
+                }
+            },
+        )
+    }
+
+    private fun switchTabByDirection(direction: Int) {
+        if (currentTabIndex < 0) return
+        if (currentGroupIndex >= 0) {
+            val target = currentGroupIndex + direction
+            if (target in LiquidData.getDataByIndex(currentTabIndex).indices) {
+                openGroup(target)
+            }
+            return
+        }
+        val target = currentTabIndex + direction
+        if (target in LiquidData.getTagList().indices) {
+            setDataByIndex(target)
         }
     }
 
@@ -176,6 +265,7 @@ class LiquidWindow :
         }
         currentTabIndex = i
         currentGroupIndex = -1
+        groupRequestId++
 
         val tag = LiquidData.getTagList()[i]
         currentDataType = tag.type
@@ -209,6 +299,7 @@ class LiquidWindow :
         if (i == currentGroupIndex) {
             return
         }
+        val requestId = ++groupRequestId
         val tabIndex = currentTabIndex
         val schemaId = rime.schema.schemaId
         val cached = LiquidData.getGroupSymbols(tabIndex, i, schemaId)
@@ -225,7 +316,8 @@ class LiquidWindow :
             val symbols = api.peekCandidatesBySequence(sequence, GROUP_SYMBOL_LIMIT)
                 .map { LiquidKeyboard.KeyItem(it.text) }
             ContextCompat.getMainExecutor(service).execute {
-                if (currentTabIndex != tabIndex ||
+                if (requestId != groupRequestId ||
+                    currentTabIndex != tabIndex ||
                     tabIndex >= LiquidData.getTagList().size ||
                     rime.schema.schemaId != schemaId
                 ) {

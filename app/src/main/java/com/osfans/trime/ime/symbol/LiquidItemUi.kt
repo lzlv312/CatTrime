@@ -6,11 +6,19 @@
 package com.osfans.trime.ime.symbol
 
 import android.content.Context
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.widget.ImageView
+import androidx.core.view.isVisible
+import com.mikepenz.iconics.IconicsDrawable
+import com.mikepenz.iconics.utils.sizeDp
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.FontManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.ime.core.AutoScaleTextView
 import com.osfans.trime.ime.keyboard.GestureFrame
+import com.osfans.trime.ime.keyboard.isIconFont
+import com.osfans.trime.ime.keyboard.toIconName
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.centerInParent
 import splitties.views.dsl.constraintlayout.constraintLayout
@@ -38,6 +46,33 @@ class LiquidItemUi(
         setTextColor(ColorManager.getColor("key_text_color"))
     }
 
+    val icon = view(::ImageView) {
+        isClickable = false
+        isFocusable = false
+        adjustViewBounds = true
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        isVisible = false
+    }
+
+    /** `ic@` labels render as built-in icons, anything else as text. */
+    fun setLabel(label: String) {
+        if (label.isIconFont) {
+            icon.imageDrawable = IconicsDrawable(ctx, label.toIconName()).apply {
+                sizeDp = theme.generalStyle.keyTextSize.toInt()
+                colorFilter = PorterDuffColorFilter(
+                    ColorManager.getColor("key_text_color"),
+                    PorterDuff.Mode.SRC_IN,
+                )
+            }
+            mainText.isVisible = false
+            icon.isVisible = true
+        } else {
+            mainText.text = label
+            icon.isVisible = false
+            mainText.isVisible = true
+        }
+    }
+
     override val root = view(::GestureFrame) {
         val content = constraintLayout {
             background = ColorManager.getDecorDrawable(
@@ -48,6 +83,12 @@ class LiquidItemUi(
             )
             add(
                 mainText,
+                lParams(wrapContent, wrapContent) {
+                    centerInParent()
+                },
+            )
+            add(
+                icon,
                 lParams(wrapContent, wrapContent) {
                     centerInParent()
                 },
