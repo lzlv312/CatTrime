@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.NinePatch
 import android.graphics.Rect
@@ -368,7 +367,7 @@ object ColorManager {
                 try {
                     ColorUtils.parseColor(value)
                 } catch (_: Exception) {
-                    Color.TRANSPARENT
+                    return null
                 }
             return GradientDrawable().apply { setColor(color) }
         }
