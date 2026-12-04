@@ -4,11 +4,13 @@
 
 package com.osfans.trime.ui.main.settings
 
-import android.app.AlertDialog
 import android.content.Context
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.osfans.trime.R
 import com.osfans.trime.data.soundeffect.SoundEffectManager
+import com.osfans.trime.ui.common.RadioListAdapter
+import com.osfans.trime.ui.common.materialAlertDialogBuilder
 import kotlinx.coroutines.launch
 
 object SoundEffectPickerDialog {
@@ -19,15 +21,15 @@ object SoundEffectPickerDialog {
         val all = SoundEffectManager.getAllSoundEffects().map { it.name }
         val current = SoundEffectManager.activeSoundEffect?.name ?: ""
         val currentIndex = all.indexOfFirst { it == current }
-        return AlertDialog
-            .Builder(context)
+        return context.materialAlertDialogBuilder()
             .apply {
                 setTitle(R.string.custom_sound_effect_name)
                 if (all.isEmpty()) {
                     setMessage(R.string.no_effect_to_select)
                 } else {
+                    val adapter = RadioListAdapter(context, all, currentIndex)
                     setSingleChoiceItems(
-                        all.toTypedArray(),
+                        adapter,
                         currentIndex,
                     ) { dialog, which ->
                         scope.launch {

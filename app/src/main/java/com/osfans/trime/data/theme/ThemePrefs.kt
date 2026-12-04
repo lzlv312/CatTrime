@@ -14,7 +14,7 @@ import com.osfans.trime.data.prefs.PreferenceDelegateOwner
 
 class ThemePrefs(
     sharedPrefs: SharedPreferences,
-) : PreferenceDelegateOwner(sharedPrefs, R.string.theme) {
+) : PreferenceDelegateOwner(sharedPrefs, R.string.keyboard_style) {
     val selectedTheme =
         string(
             R.string.selected_theme,

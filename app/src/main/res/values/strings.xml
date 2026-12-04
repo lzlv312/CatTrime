@@ -60,7 +60,7 @@
     <string name="sync_user_data_immediately">Sync user data immediately</string>
     <string name="reset_success">Reset Succeeded!</string>
     <string name="reset_failure">Reset Failed!</string>
-    <string name="deploy_progress">Deploying…</string>
+    <string name="deploy_progress">Deploying… Large dictionaries may take several minutes.</string>
     <string name="other_ime">Other IMEs</string>
     <string name="ui_mode">UI mode</string>
     <string name="advanced">Advanced</string>
@@ -140,7 +140,7 @@
     <string name="developer">Developer</string>
     <string name="profile">Profile</string>
     <string name="virtual_keyboard">Virtual Keyboard</string>
-    <string name="theme">Keyboard Style</string>
+    <string name="keyboard_style">Keyboard Style</string>
     <string name="about">About</string>
     <string name="storage">Storage</string>
     <string name="maintenance">Maintenance</string>
@@ -288,4 +288,15 @@
     <string name="word_segment">Word segment</string>
     <string name="star_success">Star success</string>
     <string name="ignore_system_gesture_insets">Ignore system gesture insets</string>
+    <string name="settings_group_data">Language &amp; data</string>
+    <string name="settings_group_experience">Appearance &amp; behavior</string>
+    <string name="settings_schemata_summary">Manage enabled input schemata</string>
+    <string name="settings_user_dictionary_summary">Import, export, and back up vocabulary</string>
+    <string name="settings_profile_summary">Data directory, sync, and backup</string>
+    <string name="settings_general_summary">Preedit, voice input, and prompts</string>
+    <string name="settings_virtual_keyboard_summary">Keyboard layout, key behavior, and feedback</string>
+    <string name="settings_candidates_window_summary">Candidate window style, position, and rows</string>
+    <string name="settings_theme_summary">Theme, color scheme, and night mode</string>
+    <string name="settings_clipboard_summary">History, filter rules, and suggestions</string>
+    <string name="settings_advanced_summary">UI mode and launcher icon</string>
 </resources>

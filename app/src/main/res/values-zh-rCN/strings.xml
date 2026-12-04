@@ -41,7 +41,7 @@
     <string name="sync_user_data_immediately">立即同步用户数据</string>
     <string name="reset_success">重置成功</string>
     <string name="reset_failure">重置失败</string>
-    <string name="deploy_progress">正在部署…</string>
+    <string name="deploy_progress">正在部署…大型词库可能需要数分钟。</string>
     <string name="other_ime">其他输入法</string>
     <string name="ui_mode">用户界面模式</string>
     <string name="advanced">高级</string>
@@ -114,13 +114,13 @@
     <string name="crash_logs">崩溃日志</string>
     <string name="real_time_logs">实时日志</string>
     <string name="real_time_logs_clear">清除所有日志</string>
-    <string name="real_time_logs_confirm">要清除有日志吗？(此动作不能复原)</string>
+    <string name="real_time_logs_confirm">要清除所有日志吗？（此动作不能复原）</string>
     <string name="app_crash">应用程序崩溃了</string>
     <string name="exception_logcat_created">Logcat 进程已创建</string>
     <string name="app_crash_message">抱歉，但我们提供了日志以供调查。</string>
     <string name="virtual_keyboard">虚拟键盘</string>
     <string name="about">关于</string>
-    <string name="theme">键盘样式</string>
+    <string name="keyboard_style">键盘样式</string>
     <string name="profile">配置</string>
     <string name="storage">存储</string>
     <string name="maintenance">维护</string>
@@ -256,7 +256,7 @@
     <string name="horizontal_candidate_auto_fill">按需填充宽度</string>
     <string name="horizontal_candidate_always_fill">总是填充宽度</string>
     <string name="max_span_count">每行最大候选词数</string>
-    <string name="max_span_count_landscape">每行最大候选词数(横屏)</string>
+    <string name="max_span_count_landscape">每行最大候选词数（横屏）</string>
     <string name="user_dictionary">用户词典</string>
     <string name="exported_n_entries">已导出 %1$d 个词条</string>
     <string name="backed_up_x_to_sync_dir">已备份 %1$s 到同步目录</string>
@@ -287,4 +287,15 @@
     <string name="word_segment">分词</string>
     <string name="star_success">收藏成功</string>
     <string name="ignore_system_gesture_insets">忽略系统手势边衬区</string>
+    <string name="settings_group_data">语言与数据</string>
+    <string name="settings_group_experience">外观与体验</string>
+    <string name="settings_schemata_summary">管理已启用的输入方案</string>
+    <string name="settings_user_dictionary_summary">导入、导出与备份用户词条</string>
+    <string name="settings_profile_summary">数据目录、同步与备份</string>
+    <string name="settings_general_summary">预编辑、语音输入与提示</string>
+    <string name="settings_virtual_keyboard_summary">键盘布局、按键行为与反馈</string>
+    <string name="settings_candidates_window_summary">候选窗口样式、位置与行数</string>
+    <string name="settings_theme_summary">主题、配色与夜间模式</string>
+    <string name="settings_clipboard_summary">历史记录、过滤规则与提示</string>
+    <string name="settings_advanced_summary">界面模式与启动器图标</string>
 </resources>

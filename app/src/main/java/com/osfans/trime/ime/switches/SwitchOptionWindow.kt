@@ -78,7 +78,7 @@ class SwitchOptionWindow :
     private val staticEntryData: Array<SwitchOptionEntry> by lazy {
         arrayOf(
             SwitchOptionEntry.Static(
-                context.getString(R.string.theme),
+                context.getString(R.string.keyboard_style),
                 R.drawable.ic_baseline_color_lens_24,
                 SwitchOptionEntry.Static.Type.ThemeList,
             ),
