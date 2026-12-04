@@ -15,6 +15,7 @@ import com.osfans.trime.ime.candidates.compact.CompactCandidateMode
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesLayout
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesMode
 import com.osfans.trime.ime.composition.PopupPosition
+import com.osfans.trime.ime.composition.PreeditPosition
 import com.osfans.trime.ime.core.InlinePreeditMode
 import com.osfans.trime.util.InputMethodUtils
 import com.osfans.trime.util.appContext
@@ -475,12 +476,110 @@ class AppPrefs(
             const val MODE = "show_candidates_window"
             const val LAYOUT = "candidates_layout"
             const val POSITION = "candidates_window_position"
+            const val PREEDIT_POSITION = "candidates_window_preedit_position"
+            const val BACKGROUND_ALPHA = "candidates_window_background_alpha"
+            const val ITEM_BACKGROUND = "candidates_item_background"
+            const val ITEM_SPACING = "candidates_item_spacing"
+            const val ITEM_BACKGROUND_ALPHA = "candidates_item_background_alpha"
+            const val ROW_LIMIT = "candidates_row_limit"
         }
 
         val mode = enum(R.string.show_candidates_window, MODE, PopupCandidatesMode.DISABLED)
         val layout = enum(R.string.candidates_layout, LAYOUT, PopupCandidatesLayout.AUTOMATIC)
         val position = enum(R.string.candidates_window_position, POSITION, PopupPosition.BOTTOM_LEFT)
 
+        /**
+         * 预编辑容器在候选窗口内部靠哪条边：靠顶时候选列表在它下方，靠底时列表在它上方。
+         *
+         * 只动窗口内部，与 [position]（窗口在屏幕上的位置）无关。翻页提示始终贴在预编辑行的
+         * 右缘，因此也跟着它一起上下移动。
+         */
+        val preeditPosition =
+            enum(R.string.candidates_preedit_position, PREEDIT_POSITION, PreeditPosition.TOP)
+
+        /**
+         * Opacity of the window's own background, in percent.
+         *
+         * The window floats over the editor, so the background is what hides the text behind it;
+         * fading it (the text and the highlighted item stay opaque) buys readability for the app
+         * underneath. 100% is the theme's own look.
+         */
+        val backgroundAlpha = int(
+            R.string.candidates_window_background_alpha,
+            BACKGROUND_ALPHA,
+            100,
+            0,
+            100,
+            "%",
+        )
+
+        /**
+         * Whether the candidates other than the highlighted one get a background of their own.
+         *
+         * Only the highlighted candidate is coloured by default, because that colour is what
+         * makes the current selection stand out; giving the others a fill as well turns the row
+         * into a strip of blocks, which reads as "all of these are selected". The fill is drawn in
+         * the theme's separator colour, so it stays subordinate to the highlight and follows a
+         * scheme switch. Off keeps the theme's original look.
+         */
+        val itemBackground = switch(
+            R.string.candidates_item_background,
+            ITEM_BACKGROUND,
+            false,
+            R.string.candidates_item_background_summary,
+        )
+
+        /**
+         * Gap between the candidates of the row, in dp, on **each** side of every candidate.
+         *
+         * Independent of [itemBackground] on purpose: an item drawn with a fill but no gap runs
+         * into its neighbour and the row reads as one continuous block, so the candidates stop
+         * looking individually selectable. The gap is a layout property, though, so it also makes
+         * sense without a fill -- hence a switch of its own rather than a side effect of the
+         * other one. 0dp means "as tight as the theme has it", which is the original behaviour.
+         */
+        val itemSpacing = int(
+            R.string.candidates_item_spacing,
+            ITEM_SPACING,
+            2,
+            0,
+            16,
+            "dp",
+        )
+
+        /**
+         * Opacity of the *non-highlighted* candidates' own fill, in percent.
+         *
+         * The fill's colour comes from the theme, which is free to pick something strong -- or to
+         * make it deliberately translucent. This scales that colour's own alpha rather than
+         * replacing it, so 100% leaves the theme's choice alone and a lower value dims it further.
+         * Only the unhighlighted fill is affected; the highlighted candidate stays at full strength,
+         * since that contrast is what marks the selection.
+         */
+        val itemBackgroundAlpha = int(
+            R.string.candidates_item_background_alpha,
+            ITEM_BACKGROUND_ALPHA,
+            100,
+            0,
+            100,
+            "%",
+        )
+
+        /**
+         * 每条候选的最大行数，超出部分按候选逐个隐藏；0 = 禁用该上限（完整排版）。
+         *
+         * 横向与纵向布局均生效：横向行放不下时由 flex 换行，页内候选不会被裁掉。
+         * 被隐藏的内容可长按候选，通过「完整显示」菜单临时展开单条。
+         */
+        val candidateRowLimit = int(
+            R.string.candidates_row_limit,
+            ROW_LIMIT,
+            2,
+            0,
+            10,
+            unitRes = R.string.candidates_row_limit_unit,
+            zeroLabel = R.string.disable,
+        )
     }
 
     /**
