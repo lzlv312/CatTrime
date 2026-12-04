@@ -12,6 +12,7 @@ import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.model.KeyActionToken
 import com.osfans.trime.data.theme.model.PresetKey
 import com.osfans.trime.util.virtualKeyCharacterMap
+import timber.log.Timber
 
 /** [按鍵][Key]的各種事件（單擊、長按、滑動等）  */
 class KeyAction(
@@ -214,6 +215,9 @@ class KeyAction(
                         modifier = modifiers
                     } else if (preset.command.isNotEmpty()) {
                         code = KeyEvent.KEYCODE_FUNCTION
+                    } else if (preset.send.isNotEmpty()) {
+                        // send 未解析出任何键会让该键静默失效；动作有缓存，每个 token 只记一次。
+                        Timber.e("preset '%s' has an unrecognized send '%s'", token.token, preset.send)
                     }
                 } else {
                     // match like: { x: "{Control+a}" }
