@@ -20,6 +20,7 @@ import splitties.views.dsl.constraintlayout.bottomOfParent
 import splitties.views.dsl.constraintlayout.constraintLayout
 import splitties.views.dsl.constraintlayout.endOfParent
 import splitties.views.dsl.constraintlayout.lParams
+import splitties.views.dsl.constraintlayout.startOfParent
 import splitties.views.dsl.constraintlayout.topOfParent
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
@@ -52,6 +53,12 @@ class ClipboardBeanUi(override val ctx: Context, private val theme: Theme) : Ui 
                 }
         }
 
+    /** 来源标记（剪贴板/收藏夹），仅搜索结果里显示；分页列表传 null 时隐藏。 */
+    val source =
+        imageView {
+            alpha = 0.3f
+        }
+
     val layout =
         constraintLayout {
             add(
@@ -65,6 +72,13 @@ class ClipboardBeanUi(override val ctx: Context, private val theme: Theme) : Ui 
                 lParams(dp(12), dp(12)) {
                     bottomOfParent(dp(2))
                     endOfParent(dp(2))
+                },
+            )
+            add(
+                source,
+                lParams(dp(12), dp(12)) {
+                    bottomOfParent(dp(2))
+                    startOfParent(dp(2))
                 },
             )
         }
@@ -87,8 +101,14 @@ class ClipboardBeanUi(override val ctx: Context, private val theme: Theme) : Ui 
     fun setBean(
         text: String,
         pinned: Boolean,
+        source: ClipboardSource? = null,
     ) {
         textView.text = text
         pin.visibility = if (pinned) View.VISIBLE else View.GONE
+        this.source.visibility = if (source == null) View.GONE else View.VISIBLE
+        if (source != null) {
+            this.source.setImageResource(source.icon)
+            this.source.setColorFilter(ColorManager.getColor("key_symbol_color"))
+        }
     }
 }

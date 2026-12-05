@@ -41,6 +41,9 @@ object CollectionHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dis
 
     fun allBeans() = cltDao.allBeans()
 
+    /** 按关键词搜索收藏夹；空关键词返回全部内容。 */
+    suspend fun search(query: String) = cltDao.searchBeans(likePattern(query))
+
     suspend fun pin(id: Int) = cltDao.updatePinned(id, true)
 
     suspend fun unpin(id: Int) = cltDao.updatePinned(id, false)
@@ -66,25 +69,32 @@ object CollectionHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dis
     }
 
     fun addNewBean(text: String) {
-        launch {
-            mutex.withLock {
-                val bean = DatabaseBean(text = text)
-                if (bean.text.isNullOrBlank()) return@withLock
-                try {
-                    cltDao.find(text)?.let {
-                        lastBean = it.copy(time = bean.time)
-                        cltDao.updateTime(it.id, bean.time)
-                        return@withLock
-                    }
-                    val insertedBean = cltDb.withTransaction {
-                        val rowId = cltDao.insert(bean)
-                        cltDao.get(rowId) ?: bean
-                    }
-                    lastBean = insertedBean
-                } catch (e: Exception) {
-                    Timber.w("Failed to update collection database: $e")
-                    lastBean = bean
+        launch { addBean(text) }
+    }
+
+    /**
+     * 收藏一段文字：已存在则只刷新时间，否则插入新条目。
+     *
+     * 与 [addNewBean] 的差别是挂起执行，调用方可以等写库完成后再刷新结果。
+     */
+    suspend fun addBean(text: String) {
+        mutex.withLock {
+            val bean = DatabaseBean(text = text)
+            if (bean.text.isNullOrBlank()) return@withLock
+            try {
+                cltDao.find(text)?.let {
+                    lastBean = it.copy(time = bean.time)
+                    cltDao.updateTime(it.id, bean.time)
+                    return@withLock
                 }
+                val insertedBean = cltDb.withTransaction {
+                    val rowId = cltDao.insert(bean)
+                    cltDao.get(rowId) ?: bean
+                }
+                lastBean = insertedBean
+            } catch (e: Exception) {
+                Timber.w("Failed to update collection database: $e")
+                lastBean = bean
             }
         }
     }

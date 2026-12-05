@@ -39,6 +39,8 @@ import com.osfans.trime.ime.bar.InputBarDelegate
 import com.osfans.trime.ime.broadcast.EnterKeyDisplayDelegate
 import com.osfans.trime.ime.broadcast.InputBroadcaster
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesMode
+import com.osfans.trime.ime.clipboard.ClipboardSearchPage
+import com.osfans.trime.ime.clipboard.ClipboardWindow
 import com.osfans.trime.ime.composition.PreeditDelegate
 import com.osfans.trime.ime.dependency.InputDependencyManager
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isFloatingEffective
@@ -441,6 +443,12 @@ class InputView(
     private val keyboardWindow: KeyboardWindow by di.instance()
     private val liquidWindow: LiquidWindow by di.instance()
 
+    /** 键盘上方的剪贴板搜索页；非空即表示当前处于搜索态。 */
+    private var clipboardSearchPage: ClipboardSearchPage? = null
+    private var clipboardSearchOriginTab = 0
+    val isSearchingClipboard: Boolean
+        get() = clipboardSearchPage != null
+
     private val candidatesMode by AppPrefs.defaultInstance().candidates.mode
 
     private val oneHandMode = AppPrefs.defaultInstance().keyboard.oneHandMode
@@ -838,6 +846,8 @@ class InputView(
         keyboardView.translationX = resolvedX
         keyboardView.translationY = resolvedY
         syncFloatingPreeditPosition()
+        // 搜索页底边跟随卡片视觉位置（translationY），拖动/缩放时必须同步。
+        updateClipboardSearchBounds()
         // The candidate window is docked against the floating layer (see
         // TrimeInputMethodService.refreshCandidatesGeometry); hand it the new position now
         // instead of waiting for the insets round-trip, so it follows the finger.
@@ -1124,6 +1134,8 @@ class InputView(
 
         keyboardView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             syncFloatingPreeditPosition()
+            // 搜索页底边贴着键盘视觉顶边，键盘几何或布局位置变化后都要重新贴合。
+            updateClipboardSearchBounds()
             // 工具栏外层的宽度/高度都由卡片几何决定（宽度档位、重建后的新档位）；高度变了
             // 会改变卡片的整体几何，需要按新高度重新归一 scaleY 与位置。
             if (syncFloatingInputBarScale()) keyboardView.doOnLayout { applyFloatingScale() }
@@ -1273,6 +1285,133 @@ class InputView(
         }
     }
 
+    /**
+     * 打开键盘上方的剪贴板/收藏夹搜索页。
+     *
+     * 搜索页占满键盘上方的窗口区域，输入经 [TrimeInputMethodService.startClipboardSearchInput]
+     * 重定向到页面里的搜索框；因此先把键盘本体挂回来（剪贴板面板会占用键盘内容区），
+     * 并清空残留编码，避免旧预编辑/候选带进搜索。
+     */
+    fun startClipboardSearch(originTab: Int) {
+        if (clipboardSearchPage != null) return
+        clipboardSearchOriginTab = originTab
+        windowManager.attachWindow(KeyboardWindow)
+        service.postRimeJob { clearComposition() }
+
+        val page =
+            ClipboardSearchPage(
+                ctx = context,
+                theme = theme,
+                service = service,
+                windowManager = windowManager,
+                onExit = ::stopClipboardSearch,
+            )
+        add(
+            page.root,
+            lParams(matchParent, 0) {
+                startOfParent()
+                endOfParent()
+                topOfParent()
+            },
+        )
+        clipboardSearchPage = page
+        service.startClipboardSearchInput(page.searchField)
+        updateClipboardSearchBounds()
+        // 首帧布局完成后页面才有真实尺寸；触摸区域按页面 bounds 上报，必须再算一次 insets。
+        page.root.post {
+            ensureClipboardSearchSpace()
+            updateClipboardSearchBounds()
+            service.requestInputInsetsUpdate()
+        }
+        page.start()
+        service.requestInputInsetsUpdate()
+    }
+
+    /** 退出搜索并回到键盘，或回到搜索来源的剪贴板页签。 */
+    fun stopClipboardSearch(returnToKeyboard: Boolean) {
+        if (clipboardSearchPage == null) return
+        val originTab = clipboardSearchOriginTab
+        cancelClipboardSearch()
+        if (returnToKeyboard) {
+            windowManager.attachWindow(KeyboardWindow)
+        } else {
+            windowManager.attachWindow(ClipboardWindow(originTab))
+        }
+    }
+
+    /** 丢弃搜索页（输入视图替换、输入结束时调用），不做窗口跳转。 */
+    fun cancelClipboardSearch() {
+        val page = clipboardSearchPage ?: return
+        clipboardSearchPage = null
+        page.onDetached()
+        removeView(page.root)
+        service.stopClipboardSearchInput()
+        // 搜索期间敲的字母只属于搜索框，退出时丢弃，避免编码残留到键盘上。
+        service.postRimeJob { clearComposition() }
+        service.requestInputInsetsUpdate()
+    }
+
+    /**
+     * 悬浮卡片被拖到窗口上方时，搜索页会只剩一条缝；进入搜索时把它往下挪，
+     * 至少给页面留出约四成窗口高度。位置偏移不落盘，退出搜索后保持当前视觉位置。
+     */
+    private fun ensureClipboardSearchSpace() {
+        if (!isFloatingKeyboardEnabled) return
+        val minTop = (height * 0.45f).roundToInt()
+        val visualTop = (keyboardView.top + keyboardView.translationY).roundToInt()
+        if (visualTop >= minTop) return
+        applyFloatingPosition(
+            keyboardView.translationX,
+            keyboardView.translationY + (minTop - visualTop),
+            persist = false,
+        )
+    }
+
+    /**
+     * 让搜索页底边跟随键盘视觉顶边：悬浮卡片被拖动或缩放后布局顶边不变，
+     * 仅 translationY 变化，必须按视觉位置重设页面高度。
+     */
+    private fun updateClipboardSearchBounds() {
+        val page = clipboardSearchPage ?: return
+        val visualTop =
+            keyboardView.top + if (isFloatingKeyboardEnabled) keyboardView.translationY else 0f
+        val target = visualTop.roundToInt().coerceIn(0, height)
+        if (page.root.layoutParams.height != target) {
+            page.root.updateLayoutParams { height = target }
+        }
+    }
+
+    /**
+     * 搜索页与键盘在窗口坐标系中的并集，用作整窗触摸区域。
+     *
+     * 搜索态下页面盖住键盘上方全部区域，触摸不能落到后面的编辑器；
+     * 悬浮模式又不能把手势区域扩到卡片四周的空白，所以取两者并集。
+     */
+    fun getClipboardSearchBoundsInWindow(outBounds: Rect): Boolean {
+        val page = clipboardSearchPage ?: return false
+        if (page.root.width <= 0 || page.root.height <= 0) return false
+        page.root.getLocationInWindow(inputViewLocation)
+        outBounds.set(
+            inputViewLocation[0],
+            inputViewLocation[1],
+            inputViewLocation[0] + page.root.width,
+            inputViewLocation[1] + page.root.height,
+        )
+        val keyboardBounds = Rect()
+        if (getFloatingKeyboardBoundsInWindow(keyboardBounds)) {
+            outBounds.union(keyboardBounds)
+        } else if (keyboardView.isShown && keyboardView.width > 0) {
+            keyboardView.getLocationInWindow(inputViewLocation)
+            outBounds.union(
+                inputViewLocation[0],
+                inputViewLocation[1],
+                inputViewLocation[0] + keyboardView.width,
+                inputViewLocation[1] + keyboardView.height,
+            )
+        }
+        return true
+    }
+
     fun updateEnterKeyLabel(info: EditorInfo) {
         enterKeyDisplay.updateLabelOnEditorInfo(info)
     }
@@ -1297,11 +1436,14 @@ class InputView(
             }
 
             is RimeMessage.CompositionMessage -> {
-                val data = if (candidatesMode == PopupCandidatesMode.ALWAYS_SHOW) {
-                    CompositionProto()
-                } else {
-                    it.data
-                }
+                // 搜索态下不显示键盘上方的预编辑：输入已经内联在搜索框里，
+                // 候选仍通过工具栏展示。
+                val data =
+                    if (candidatesMode == PopupCandidatesMode.ALWAYS_SHOW || isSearchingClipboard) {
+                        CompositionProto()
+                    } else {
+                        it.data
+                    }
                 broadcaster.onCompositionUpdate(data)
                 if (isFloatingKeyboardEnabled) {
                     preedit.ui.root.post {
