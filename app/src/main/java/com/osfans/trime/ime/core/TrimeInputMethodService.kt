@@ -343,11 +343,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                                     )
                                     if (it.modifiers.ctrl && keyCode == KeyEvent.KEYCODE_C) clearTextSelection()
                                 } else {
-                                    if (it.value.value > 0) {
-                                        runCatching {
-                                            commitText(Character.toString(it.value.value))
-                                        }.getOrElse { t -> Timber.w(t, "Unhandled Virtual KeyEvent: $it") }
-                                    } else {
+                                    if (!commitRimeChar(it.value.value)) {
                                         Timber.w("Unhandled Virtual KeyEvent: $it")
                                     }
                                 }
@@ -364,11 +360,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                                 sendDownKeyEvent(eventTime, keyCode, it.modifiers.metaState)
                             }
                         } else {
-                            if (!it.modifiers.release && it.value.value > 0) {
-                                runCatching {
-                                    commitText(Character.toString(it.value.value))
-                                }.getOrElse { t -> Timber.w(t, "Unhandled Rime KeyEvent: $it") }
-                            } else {
+                            if (!it.modifiers.release && !commitRimeChar(it.value.value)) {
                                 Timber.w("Unhandled Rime KeyEvent: $it")
                             }
                         }
@@ -382,6 +374,26 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             }
 
             else -> {}
+        }
+    }
+
+    /**
+     * 提交 Rime 给出的 Unicode 字符。
+     *
+     * Rime 用 XK_VoidSymbol 表示「这次没有字符」，它和孤立的代理项都不是可提交的
+     * 码点；Character.toString 遇到它们会抛 IllegalArgumentException，只在日志里
+     * 留下无意义堆栈。
+     */
+    private fun commitRimeChar(value: Int): Boolean = when {
+        value == RIME_VOID_SYMBOL -> true
+
+        value <= 0 || !Character.isValidCodePoint(value) -> false
+
+        value in 0xD800..0xDFFF -> false
+
+        else -> {
+            commitText(String(Character.toChars(value)))
+            true
         }
     }
 
@@ -1357,6 +1369,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         showingDialog?.dismiss()
         showingDialog = null
         dismissDialogScrim()
+    }
+
+    companion object {
+        /** Rime 的 XK_VoidSymbol：表示「没有字符」，不是可提交的码点。 */
+        private const val RIME_VOID_SYMBOL = 0xffffff
     }
 }
 
