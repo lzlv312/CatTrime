@@ -164,18 +164,20 @@ class KeyView(
                 }
             } else if (isSlideDelete) {
                 val ic = service.currentInputConnection
-                when {
-                    delta < 0 -> {
-                        val beforeText = ic.getTextBeforeCursor(1, 0) ?: ""
-                        if (beforeText.isNotEmpty()) {
-                            deletedTextBuffer.addFirst(beforeText.toString())
-                            ic.deleteSurroundingText(1, 0)
+                if (ic != null) {
+                    when {
+                        delta < 0 -> {
+                            val beforeText = ic.getTextBeforeCursor(1, 0) ?: ""
+                            if (beforeText.isNotEmpty()) {
+                                deletedTextBuffer.addFirst(beforeText.toString())
+                                ic.deleteSurroundingText(1, 0)
+                            }
                         }
-                    }
 
-                    delta > 0 -> {
-                        if (deletedTextBuffer.isNotEmpty()) {
-                            ic.commitText(deletedTextBuffer.removeFirst(), 1)
+                        delta > 0 -> {
+                            if (deletedTextBuffer.isNotEmpty()) {
+                                ic.commitText(deletedTextBuffer.removeFirst(), 1)
+                            }
                         }
                     }
                 }

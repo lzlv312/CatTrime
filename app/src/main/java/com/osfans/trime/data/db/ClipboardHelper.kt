@@ -122,6 +122,9 @@ object ClipboardHelper :
 
     fun allBeans() = clbDao.allBeans()
 
+    /** 按关键词搜索剪贴板历史；空关键词返回全部内容。 */
+    suspend fun search(query: String) = clbDao.searchBeans(likePattern(query))
+
     suspend fun pin(id: Int) = clbDao.updatePinned(id, true)
 
     suspend fun unpin(id: Int) = clbDao.updatePinned(id, false)

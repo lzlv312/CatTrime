@@ -94,7 +94,10 @@ class Rime :
     // 重建前的实时英文态：引擎重建不经过 attach，结束后按它补一次
     @Volatile
     private var pendingAsciiMode: Boolean? = null
+
+    @Volatile
     private var isNullInputType = true
+
     private var lastAsciiTipsText = ""
     private var pagingMode = false
 
@@ -308,6 +311,9 @@ class Rime :
         isNullInputType = value
     }
 
+    override val effectiveInlinePreeditMode: InlinePreeditMode
+        get() = if (isNullInputType) InlinePreeditMode.DISABLE else inlinePreeditMode
+
     override suspend fun getCandidates(
         startIndex: Int,
         limit: Int,
@@ -469,11 +475,7 @@ class Rime :
     }
 
     private fun handlePreedit(composition: CompositionProto) {
-        val mode = if (isNullInputType) {
-            InlinePreeditMode.DISABLE
-        } else {
-            inlinePreeditMode
-        }
+        val mode = effectiveInlinePreeditMode
         val inlinePreedit = when (mode) {
             InlinePreeditMode.DISABLE -> ""
             InlinePreeditMode.COMPOSING_TEXT -> composition.preedit ?: ""

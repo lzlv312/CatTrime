@@ -5,6 +5,7 @@
 
 package com.osfans.trime.core
 
+import com.osfans.trime.ime.core.InlinePreeditMode
 import kotlinx.coroutines.flow.SharedFlow
 
 interface RimeApi {
@@ -98,6 +99,16 @@ interface RimeApi {
     ): Boolean?
 
     suspend fun setNullInputType(value: Boolean)
+
+    /**
+     * 当前真正生效的内联预编辑模式：输入类型为空时固定 [InlinePreeditMode.DISABLE]，
+     * 其余情况取用户偏好。
+     *
+     * 搜索态据此决定逐字编码走哪条消息：COMPOSING_TEXT 模式由
+     * [RimeMessage.InlinePreeditMessage] 承载，其余模式在
+     * [RimeMessage.CompositionMessage] 的 `preedit` 里。
+     */
+    val effectiveInlinePreeditMode: InlinePreeditMode
 
     suspend fun getCandidates(
         startIndex: Int,

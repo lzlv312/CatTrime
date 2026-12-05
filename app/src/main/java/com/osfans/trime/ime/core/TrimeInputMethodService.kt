@@ -24,11 +24,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
+import android.view.inputmethod.InputConnection
+import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
@@ -79,10 +82,41 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private lateinit var lastKnownConfig: Configuration
     private var inputView: InputView? = null
     private var candidatesView: CandidatesView? = null
+
+    /**
+     * 剪贴板搜索态下的输入连接：Rime 的提交与内联预编辑都写进搜索框。
+     *
+     * 为空表示当前直接与目标编辑器通信；所有取连接的地方都走
+     * [getCurrentInputConnection]，重定向只需切换这一个字段。
+     */
+    private var clipboardSearchConnection: InputConnection? = null
+    val isClipboardSearching: Boolean
+        get() = clipboardSearchConnection != null
+
+    /**
+     * 搜索页显示期间，输入是否落在页面的搜索框里。
+     *
+     * 搜索页展示时输入法仍连着目标编辑器：点搜索框把输入交给页面，点目标应用的
+     * 输入框（由系统回调触发）再交还应用，与末端输入法的手动切换一致。
+     */
+    @Volatile
+    private var clipboardSearchInputActive = false
+
+    /** 最近一次向目标应用提交内容的时刻，用来忽略该提交引起的选区回调。 */
+    private var lastTargetCommitUptime = 0L
+
+    /**
+     * 最近一次向目标应用写入预编辑（或结束其预编辑）的时刻。
+     *
+     * 这些写入同样会让目标编辑器回调 [onUpdateSelection]。搜索框刚接管输入时若把它
+     * 误判成“用户点了目标输入框”，输入会被立刻交还应用，搜索框就再也打不进字。
+     */
+    private var lastTargetComposingUptime = 0L
     private val navBarManager = NavigationBarManager()
     private val inputDeviceManager = InputDeviceManager { useVirtualKeyboard, useCandidatesView ->
         postRimeJob {
-            setCandidatePagingMode(useCandidatesView)
+            // 搜索态强制候选栏模式：候选窗口会盖住上方结果页，候选统一由工具栏展示。
+            setCandidatePagingMode(useCandidatesView && !isClipboardSearching)
         }
         currentInputConnection?.monitorCursorAnchor(useCandidatesView)
         window.window?.let {
@@ -306,7 +340,24 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             }
 
             is RimeMessage.InlinePreeditMessage -> {
-                updateComposingText(it.data)
+                // 搜索框接管输入时，只有内联预编辑模式（COMPOSING_TEXT）的内容是逐字编码；
+                // 其余模式这条消息为空，编码在下面的组合消息里。
+                if (!clipboardSearchInputActive ||
+                    rime.effectiveInlinePreeditMode == InlinePreeditMode.COMPOSING_TEXT
+                ) {
+                    updateComposingText(it.data)
+                }
+            }
+
+            is RimeMessage.CompositionMessage -> {
+                // 搜索态非内联预编辑模式：编码原文只在组合消息里，而搜索框看不到
+                // 键盘上方的预编辑区，必须把原文写进搜索框作为输入反馈。
+                if (isClipboardSearching &&
+                    clipboardSearchInputActive &&
+                    rime.effectiveInlinePreeditMode != InlinePreeditMode.COMPOSING_TEXT
+                ) {
+                    updateComposingText(it.data.preedit.orEmpty())
+                }
             }
 
             is RimeMessage.KeyMessage ->
@@ -398,6 +449,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun replaceInputView(theme: Theme): InputView {
+        // 主题/偏好重建输入视图时，旧搜索页连同它的搜索框一起被丢弃，
+        // 先把输入连接收回来，避免 Rime 继续往已移除的 EditText 里写。
+        inputView?.cancelClipboardSearch()
         val newInputView = InputView(this, rime, theme)
         setInputView(newInputView)
         inputDeviceManager.setInputView(newInputView)
@@ -411,6 +465,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         contentView.addView(newCandidatesView)
         inputDeviceManager.setCandidatesView(newCandidatesView)
         candidatesView = newCandidatesView
+        newCandidatesView.setHiddenForSearch(isClipboardSearching)
         if (decorLocationUpdated) {
             candidatesView?.updateCursorAnchor(anchorPosition, contentSize)
         } else {
@@ -509,10 +564,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private fun handleReturnKey() {
         val info = currentInputEditorInfo
         val action = EditorEnterAction.resolve(info.inputType, info.imeOptions, info.actionId, info.actionLabel)
-        if (action == null) {
+        val ic = currentInputConnection
+        if (action == null || ic == null) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         } else {
-            currentInputConnection.performEditorAction(action)
+            ic.performEditorAction(action)
         }
     }
 
@@ -623,6 +679,19 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         candidatesStart: Int,
         candidatesEnd: Int,
     ) {
+        if (isClipboardSearching) {
+            // 搜索页显示时目标编辑器的选区变化＝用户点了目标应用的输入框：
+            // 把输入交还应用并展开键盘区。自己刚写入目标的内容也会移动选区，
+            // 宽限期内不当作切换。
+            val sinceTargetWrite =
+                SystemClock.uptimeMillis() -
+                    maxOf(lastTargetCommitUptime, lastTargetComposingUptime)
+            if (clipboardSearchInputActive && sinceTargetWrite > TARGET_COMMIT_GRACE_MS) {
+                setClipboardSearchInputActive(false, showKeyboard = true)
+            }
+            // 输入仍在搜索框时，目标编辑器的选区与本输入法无关，不能拿它移动编码光标。
+            if (clipboardSearchInputActive) return
+        }
         super.onUpdateSelection(
             oldSelStart,
             oldSelEnd,
@@ -674,10 +743,24 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (inputDeviceManager.useVirtualKeyboard) {
             val currentInputView = inputView
             val floatingBounds = Rect()
-            if (
+            val floating =
                 currentInputView?.isFloatingKeyboardEnabled == true &&
-                currentInputView.getFloatingKeyboardBoundsInWindow(floatingBounds)
-            ) {
+                    currentInputView.getFloatingKeyboardBoundsInWindow(floatingBounds)
+            val searchBounds = Rect()
+            val searching =
+                currentInputView?.isSearchingClipboard == true &&
+                    currentInputView.getClipboardSearchBoundsInWindow(searchBounds)
+            if (searching) {
+                // 停靠态搜索页盖住键盘上方的整页区域：把应用内容顶到页面之上，
+                // 让目标应用的输入框仍露在窄带里；悬浮态页面只是叠加，不顶起应用。
+                // 触摸必须覆盖页面与键盘的并集，否则页面上的点击会穿透到后面的编辑器。
+                outInsets.apply {
+                    contentTopInsets = if (floating) contentView.height else searchBounds.top
+                    visibleTopInsets = contentTopInsets
+                    touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                    touchableRegion.set(searchBounds)
+                }
+            } else if (floating) {
                 outInsets.apply {
                     // A floating keyboard overlays the editor instead of resizing it.
                     contentTopInsets = contentView.height
@@ -739,6 +822,100 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
     }
 
+    /**
+     * 搜索页显示时按“当前输入目标”路由：搜索框接管输入才返回页面连接，
+     * 其余时间（搜索页未接管、或已退出搜索）仍用框架的编辑器连接。
+     */
+    override fun getCurrentInputConnection(): InputConnection? {
+        if (isClipboardSearching && clipboardSearchInputActive) {
+            clipboardSearchConnection?.let { return it }
+        }
+        return super.getCurrentInputConnection()
+    }
+
+    /** 打开键盘上方的剪贴板/收藏夹搜索页，[originTab] 是退出搜索时恢复的页签。 */
+    fun startClipboardSearch(originTab: Int) {
+        inputView?.startClipboardSearch(originTab)
+    }
+
+    /** 搜索页就绪后接管输入：Rime 的提交与内联预编辑都会写进 [field]。 */
+    fun startClipboardSearchInput(field: EditText) {
+        // 换目标前先把目标编辑器里未上屏的预编辑收尾（按普通文本留下），避免旧编码
+        // 悬在应用里；这次写入会异步触发选区回调，时间戳用于宽限期判断。
+        finishTargetComposingText()
+        composingText = ""
+        clipboardSearchConnection = ClipboardSearchInputConnection(field)
+        clipboardSearchInputActive = true
+        candidatesView?.setHiddenForSearch(true)
+        // 搜索期间强制候选栏模式：候选窗口会盖住上方结果页，候选统一由工具栏展示。
+        postRimeJob { setCandidatePagingMode(false) }
+    }
+
+    /**
+     * 结束目标编辑器里的预编辑，并记下这次写入的时刻。
+     *
+     * 与系统输入法切换输入目标时一致：已输入的编码作为普通文本留在应用里，
+     * 不静默丢弃用户已经看到的内容。
+     */
+    private fun finishTargetComposingText() {
+        super.getCurrentInputConnection()?.finishComposingText()
+        lastTargetComposingUptime = SystemClock.uptimeMillis()
+    }
+
+    /** 退出搜索态，把输入连接还给目标编辑器。 */
+    fun stopClipboardSearchInput() {
+        clipboardSearchConnection = null
+        clipboardSearchInputActive = false
+        // 搜索期间的编码属于搜索框，不能留给目标编辑器：既避免提交时的预编辑判断
+        // 误把粘贴内容当成正在编码的文本而只结束编码，也让后续清理不落到应用上。
+        composingText = ""
+        candidatesView?.setHiddenForSearch(false)
+        val restorePaging = inputDeviceManager.useCandidatesView
+        postRimeJob {
+            setCandidatePagingMode(restorePaging)
+            clearComposition()
+        }
+    }
+
+    /**
+     * 搜索态下手动切换输入目标：`true` 写进搜索框，`false` 写回目标应用。
+     *
+     * 输入法窗口拿不到真实焦点，切换靠连接路由 + 系统回调近似：点搜索框时显式调用，
+     * 点目标应用的输入框时由 [onUpdateSelection] / [onShowInputRequested] 触发。
+     * [showKeyboard] 为 true 时顺带把搜索页下方的键盘区展开。
+     */
+    fun setClipboardSearchInputActive(active: Boolean, showKeyboard: Boolean = false) {
+        if (!isClipboardSearching) return
+        if (clipboardSearchInputActive != active) {
+            // 先把离开那一侧的预编辑收干净，再清掉 Rime 的编码，
+            // 避免旧编码被下一次按键带到另一侧。
+            if (active) {
+                finishTargetComposingText()
+            } else {
+                clipboardSearchConnection?.finishComposingText()
+            }
+            composingText = ""
+            clipboardSearchInputActive = active
+            inputView?.setClipboardSearchInputActive(active)
+            postRimeJob { clearComposition() }
+        }
+        if (showKeyboard) {
+            inputView?.showClipboardSearchKeyboardArea()
+        }
+    }
+
+    /**
+     * 搜索页钉住时把内容直接提交给目标应用：绕过搜索连接，
+     * 否则内容会写进搜索框；同时不动搜索框自己的编码状态。
+     */
+    fun commitTextToTarget(text: String) {
+        val ic = super.getCurrentInputConnection() ?: return
+        ic.commitText(text, 1)
+        lastCommittedText = text
+        lastTargetCommitUptime = SystemClock.uptimeMillis()
+        InputFeedbackManager.textCommitSpeak(text)
+    }
+
     override fun onConfigureWindow(
         win: Window,
         isFullscreen: Boolean,
@@ -752,6 +929,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         restarting: Boolean,
     ) {
         composingText = ""
+        // 搜索页显示时目标编辑器开始新的输入＝用户点了目标应用的输入框，交还输入；
+        // 同一编辑器的重启（旋转等）不算切换，仍留在搜索框。
+        if (isClipboardSearching && !restarting) {
+            setClipboardSearchInputActive(false, showKeyboard = true)
+        }
         Timber.d("onStartInput: restarting=$restarting")
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         postRimeJob {
@@ -775,6 +957,15 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
         if (!inputDeviceManager.useVirtualKeyboard) return false
         return inputView?.handleInlineSuggestions(response) == true
+    }
+
+    override fun onShowInputRequested(flags: Int, force: Boolean): Boolean {
+        val shown = super.onShowInputRequested(flags, force)
+        // 搜索页显示时应用请求弹出键盘（用户点了目标输入框）：交还输入并展开键盘区。
+        if (shown && isClipboardSearching) {
+            setClipboardSearchInputActive(false, showKeyboard = true)
+        }
+        return shown
     }
 
     override fun onStartInputView(
@@ -805,6 +996,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
+        // 输入结束时搜索页随输入法一起消失；连接必须先收回，后续清理才落到目标编辑器。
+        inputView?.cancelClipboardSearch()
         // A picker is only drawn while the keyboard is up, so it has to go with it.
         dismissShowingDialog()
         decorLocationUpdated = false
@@ -1152,7 +1345,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     fun clearTextSelection() {
         val ic = currentInputConnection ?: return
         val etr = ExtractedTextRequest().apply { token = 0 }
-        val et = currentInputConnection.getExtractedText(etr, 0)
+        val et = ic.getExtractedText(etr, 0)
         et?.let {
             if (it.selectionStart != it.selectionEnd) {
                 ic.setSelection(it.selectionEnd, it.selectionEnd)
@@ -1162,6 +1355,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     /** Returns false when there is no editor to write to, so a caller can retry later. */
     internal fun updateComposingText(text: String): Boolean {
+        // 路由在取连接前定下：写进目标应用的预编辑会引发选区回调，需要记录时刻。
+        val toTarget = !(isClipboardSearching && clipboardSearchInputActive)
         val ic = currentInputConnection ?: return false
         // 空预编辑是常态（ASCII 直出），此时批编辑里没有任何操作，跳过两次 InputConnection 往返
         if (text.isEmpty() && composingText.isEmpty()) return true
@@ -1177,6 +1372,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         composingText = text
         ic.endBatchEdit()
+        if (toTarget) lastTargetComposingUptime = SystemClock.uptimeMillis()
         return true
     }
 
@@ -1374,6 +1570,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     companion object {
         /** Rime 的 XK_VoidSymbol：表示「没有字符」，不是可提交的码点。 */
         private const val RIME_VOID_SYMBOL = 0xffffff
+
+        /** 提交给目标应用后忽略选区回调的宽限期，避免把自己的提交误判成用户点了输入框。 */
+        private const val TARGET_COMMIT_GRACE_MS = 300L
     }
 }
 
@@ -1382,3 +1581,22 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
  * forwarded with the modifier keys. Caps Lock or Num Lock alone is not.
  */
 internal fun KeyModifiers.isReturnChord(): Boolean = shift || ctrl || alt || meta
+
+/**
+ * 剪贴板搜索页专用的输入连接。
+ *
+ * 文本提交与内联预编辑直接写进搜索框（[BaseInputConnection] 的目标），不需要焦点。
+ * Rime 在编码为空时把退格下发成 [KeyEvent.KEYCODE_DEL]，默认实现不会删除任何内容，
+ * 这里显式转成一次删除；其余按键（回车、方向键等）一律吞掉，既不落到目标应用，
+ * 也不在搜索框里产生动作。
+ */
+private class ClipboardSearchInputConnection(
+    target: EditText,
+) : BaseInputConnection(target, true) {
+    override fun sendKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DEL) {
+            deleteSurroundingText(1, 0)
+        }
+        return true
+    }
+}
