@@ -71,7 +71,8 @@ object KeyCode {
         var start = 0
         while (true) {
             val found = repr.indexOf('+', start)
-            if (found == -1) break
+            // '+' 本身是合法按键：只有前面已解析出内容时，'+' 才作为修饰键分隔符。
+            if (found <= start) break
 
             val token = repr.substring(start, found)
             val modifier =
@@ -90,7 +91,8 @@ object KeyCode {
             }
             start = found + 1
         }
-        val token = repr.substring(start)
+        // "Shift+" 这类以修饰键结尾的写法，剩余部分就是 '+' 键本身。
+        val token = repr.substring(start).ifEmpty { if (start > 0) "+" else "" }
         // A single uppercase letter (e.g. 'A') is the letter key with Shift
         // held, just like on a physical keyboard. Do not use the synthetic
         // uppercase codes from RimeKeyMapping.upperNameToCode: they carry no
@@ -102,7 +104,7 @@ object KeyCode {
         }
         val keycode = nameToKeyCode(token)
         if (keycode == 0) {
-            Timber.e("Unrecognized key '$token'")
+            // ×、÷ 这类不在键位表里的符号会按文本提交（见 KeyAction），不是配置错误。
             return 0 to 0
         }
         return keycode to modifiers
