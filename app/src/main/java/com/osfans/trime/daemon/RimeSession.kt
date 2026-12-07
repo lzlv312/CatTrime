@@ -8,6 +8,7 @@ import com.osfans.trime.core.CompositionProto
 import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeSchema
 import com.osfans.trime.core.StatusProto
+import com.osfans.trime.ime.core.InlinePreeditMode
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -33,6 +34,14 @@ interface RimeSession {
 
     /** Cached composition snapshot. Never blocks. */
     val composition: CompositionProto
+
+    /**
+     * Cached effective inline preedit mode. Never blocks.
+     *
+     * Search pages use it to decide which Rime message carries the raw input
+     * string, so it must be readable from the UI thread.
+     */
+    val effectiveInlinePreeditMode: InlinePreeditMode
 
     /** Cached schema of the current session. Never blocks. */
     val schema: RimeSchema

@@ -62,6 +62,12 @@ interface DatabaseDao {
     @Query("SELECT * FROM ${DatabaseBean.TABLE_NAME} ORDER BY pinned DESC, time DESC")
     fun allBeans(): PagingSource<Int, DatabaseBean>
 
+    @Query(
+        "SELECT * FROM ${DatabaseBean.TABLE_NAME} WHERE text LIKE :pattern ESCAPE '\\' " +
+            "ORDER BY pinned DESC, time DESC",
+    )
+    suspend fun searchBeans(pattern: String): List<DatabaseBean>
+
     @Query("SELECT * FROM ${DatabaseBean.TABLE_NAME} WHERE id=:id LIMIT 1")
     suspend fun get(id: Int): DatabaseBean?
 
@@ -79,4 +85,19 @@ interface DatabaseDao {
 
     @Query("SELECT COUNT(*) FROM ${DatabaseBean.TABLE_NAME}")
     suspend fun itemCount(): Int
+}
+
+/**
+ * 把用户输入转成 LIKE 模式串。
+ *
+ * `%`、`_` 与转义符本身都要转义，否则搜索“100%”会退化成通配匹配；空查询
+ * 变成 `%%`，即匹配全部内容。
+ */
+internal fun likePattern(query: String): String {
+    val escaped =
+        query
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+    return "%$escaped%"
 }

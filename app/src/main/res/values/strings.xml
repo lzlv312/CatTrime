@@ -157,6 +157,10 @@
     <string name="licenses_of_third_party_libraries">Licenses of third-party libraries</string>
     <string name="clipboard">Clipboard</string>
     <string name="collection">Collection</string>
+    <string name="clipboard_search">Search</string>
+    <string name="clipboard_search_hint">Search clipboard and collection</string>
+    <string name="clipboard_search_empty">No matching content</string>
+    <string name="clipboard_search_prompt">Type a keyword to search</string>
     <string name="add_to_collection">Add to collection</string>
     <string name="add_to_collection_hint">Text to add</string>
     <string name="simple_key_unpin">Unpin</string>

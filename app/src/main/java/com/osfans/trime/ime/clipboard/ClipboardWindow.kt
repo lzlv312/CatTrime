@@ -5,7 +5,6 @@
 
 package com.osfans.trime.ime.clipboard
 
-import android.content.Intent
 import android.graphics.Typeface
 import android.view.View
 import androidx.lifecycle.lifecycleScope
@@ -14,20 +13,13 @@ import androidx.paging.PagingConfig
 import com.osfans.trime.R
 import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.db.CollectionHelper
-import com.osfans.trime.data.db.DatabaseBean
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.FontManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.ime.core.TrimeInputMethodService
-import com.osfans.trime.ime.keyboard.KeyboardWindow
-import com.osfans.trime.ime.segments.SegmentsWindow
 import com.osfans.trime.ime.window.BoardWindow
 import com.osfans.trime.ime.window.BoardWindowManager
-import com.osfans.trime.ui.common.materialAlertDialogBuilder
-import com.osfans.trime.ui.common.withMaterialTheme
-import com.osfans.trime.ui.main.ClipEditActivity
-import com.osfans.trime.util.AppUtils
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.kodein.di.instance
@@ -41,9 +33,9 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
 
     private lateinit var clipboardLayout: ClipboardLayout
     private lateinit var clipboardPagesAdapter: ClipboardPagesAdapter
+    private lateinit var fabController: ClipboardFabController
 
     private val prefs = AppPrefs.defaultInstance().clipboard
-    private val clipboardReturnAfterPaste by prefs.clipboardReturnAfterPaste
 
     private val clipboardExtractor by lazy {
         ClipboardExtractor(context, service, windowManager)
@@ -58,110 +50,26 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
     private var clipboardBeansSubmitJob: Job? = null
     private var collectionBeansSubmitJob: Job? = null
 
+    private fun actionsFor(source: ClipboardSource) = ClipboardActionsImpl(
+        context,
+        service,
+        windowManager,
+        source,
+        clipboardExtractor,
+    )
+
     private val clipboardBeansAdapter by lazy {
-        object : ClipboardAdapter(theme) {
-            override fun onExtractRequest(text: String) {
-                clipboardExtractor.showExtractDialog(text)
-            }
-
-            override fun onPaste(bean: DatabaseBean) {
-                val text = bean.text ?: return
-                service.commitText(text)
-                if (clipboardReturnAfterPaste) {
-                    windowManager.attachWindow(KeyboardWindow)
-                }
-            }
-
-            override fun onPin(id: Int) {
-                service.lifecycleScope.launch { ClipboardHelper.pin(id) }
-            }
-
-            override fun onUnpin(id: Int) {
-                service.lifecycleScope.launch { ClipboardHelper.unpin(id) }
-            }
-
-            override fun onEdit(id: Int) {
-                AppUtils.launchClipEdit(context, id, ClipEditActivity.FROM_CLIPBOARD)
-            }
-
-            override fun onShare(bean: DatabaseBean) {
-                val text = bean.text ?: return
-                launchTextSharing(text)
-            }
-
-            override fun onSegment(bean: DatabaseBean) {
-                val text = bean.text ?: return
-                windowManager.attachWindow(SegmentsWindow(text))
-            }
-
-            override fun onCollect(bean: DatabaseBean) {
-                service.lifecycleScope.launch {
-                    CollectionHelper.addNewBean(bean.text ?: "")
-                }
-            }
-
-            override fun onDelete(id: Int) {
-                service.lifecycleScope.launch { ClipboardHelper.delete(id) }
-            }
-
-            override fun onDeleteAll() {
-                promptDeleteAll {
-                    ClipboardHelper.deleteAll(ClipboardHelper.haveUnpinned())
-                }
-            }
-
-            override val enableCollection: Boolean = true
-        }
+        ClipboardAdapter(
+            ClipboardBeanBinder(theme),
+            actionsFor(ClipboardSource.CLIPBOARD),
+        )
     }
 
     private val collectionBeansAdapter by lazy {
-        object : ClipboardAdapter(theme) {
-            override fun onExtractRequest(text: String) {
-                clipboardExtractor.showExtractDialog(text)
-            }
-
-            override fun onPaste(bean: DatabaseBean) {
-                val text = bean.text ?: return
-                service.commitText(text)
-                if (clipboardReturnAfterPaste) {
-                    windowManager.attachWindow(KeyboardWindow)
-                }
-            }
-
-            override fun onUnpin(id: Int) {
-                service.lifecycleScope.launch { CollectionHelper.unpin(id) }
-            }
-
-            override fun onPin(id: Int) {
-                service.lifecycleScope.launch { CollectionHelper.pin(id) }
-            }
-
-            override fun onEdit(id: Int) {
-                AppUtils.launchClipEdit(context, id, ClipEditActivity.FROM_COLLECTION)
-            }
-
-            override fun onShare(bean: DatabaseBean) {
-                val text = bean.text ?: return
-                launchTextSharing(text)
-            }
-
-            override fun onSegment(bean: DatabaseBean) {
-                val text = bean.text ?: return
-                windowManager.attachWindow(SegmentsWindow(text))
-            }
-
-            override fun onDelete(id: Int) {
-                service.lifecycleScope.launch { CollectionHelper.delete(id) }
-            }
-
-            override fun onDeleteAll() {
-                promptDeleteAll {
-                    CollectionHelper.deleteAll(CollectionHelper.haveUnpinned())
-                }
-            }
-
-            override val enableCollection: Boolean = false
-        }
+        ClipboardAdapter(
+            ClipboardBeanBinder(theme),
+            actionsFor(ClipboardSource.COLLECTION),
+        )
     }
 
     private val clipboardPage by lazy {
@@ -170,6 +78,7 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
                 layoutManager = verticalLayoutManager()
                 adapter = clipboardBeansAdapter
             }
+            fabController.attachScroll(recyclerView)
         }
     }
 
@@ -179,6 +88,7 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
                 layoutManager = verticalLayoutManager()
                 adapter = collectionBeansAdapter
             }
+            fabController.attachScroll(recyclerView)
         }
     }
 
@@ -191,10 +101,21 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
                 else -> collectionPage
             }
         }
+        fabController =
+            ClipboardFabController(context, this) {
+                service.startClipboardSearch(viewPager.currentItem)
+            }
         viewPager.apply {
             adapter = clipboardPagesAdapter
+            registerOnPageChangeCallback(
+                object : androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback() {
+                    override fun onPageSelected(position: Int) {
+                        fabController.onPageSelected(position)
+                    }
+                },
+            )
         }
-        setupCollectionFab(viewPager, context)
+        fabController.onPageSelected(viewPager.currentItem)
         titleUi.apply {
             updateReturnAfterPasteButtonIcon()
             returnAfterPasteButton.setOnClickListener {
@@ -218,30 +139,6 @@ class ClipboardWindow(private val initialTab: Int = 0) : BoardWindow.BarBoardWin
                 service.requestHideSelf(0)
             }
         }
-    }
-
-    private fun launchTextSharing(text: String) {
-        val target = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        val chooser = Intent.createChooser(target, null).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        service.startActivity(chooser)
-    }
-
-    private fun promptDeleteAll(action: suspend () -> Unit) {
-        val dialog = context.withMaterialTheme().materialAlertDialogBuilder()
-            .setTitle(R.string.delete_all)
-            .setMessage(R.string.ask_to_delete_all)
-            .setPositiveButton(R.string.ok) { _, _ ->
-                service.lifecycleScope.launch {
-                    action()
-                }
-            }.setNegativeButton(R.string.cancel, null)
-            .create()
-        service.showDialog(dialog)
     }
 
     private fun updateReturnAfterPasteButtonIcon() {

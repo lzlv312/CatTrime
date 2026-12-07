@@ -157,6 +157,10 @@
     <string name="licenses_of_third_party_libraries">第三方軟體庫許可證</string>
     <string name="clipboard">剪貼簿</string>
     <string name="collection">收藏夾</string>
+    <string name="clipboard_search">搜尋內容</string>
+    <string name="clipboard_search_hint">搜尋剪貼簿與收藏夾</string>
+    <string name="clipboard_search_empty">沒有相符的內容</string>
+    <string name="clipboard_search_prompt">輸入關鍵字進行查詢</string>
     <string name="add_to_collection">新增到收藏夾</string>
     <string name="add_to_collection_hint">在此處輸入收藏內容</string>
     <string name="simple_key_unpin">取消置頂</string>

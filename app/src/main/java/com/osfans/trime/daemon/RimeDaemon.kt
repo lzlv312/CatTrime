@@ -21,6 +21,7 @@ import com.osfans.trime.core.RimeSchema
 import com.osfans.trime.core.StatusProto
 import com.osfans.trime.core.lifecycleScope
 import com.osfans.trime.core.whenReady
+import com.osfans.trime.ime.core.InlinePreeditMode
 import com.osfans.trime.ui.main.LogActivity
 import com.osfans.trime.util.appContext
 import com.osfans.trime.util.createNotificationChannel
@@ -115,6 +116,8 @@ object RimeDaemon {
             get() = realRime.hasMenu
         override val composition: CompositionProto
             get() = realRime.compositionCached
+        override val effectiveInlinePreeditMode: InlinePreeditMode
+            get() = realRime.effectiveInlinePreeditMode
         override val schema: RimeSchema
             get() = realRime.schemaCached
 

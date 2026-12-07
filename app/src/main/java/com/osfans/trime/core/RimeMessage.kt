@@ -75,6 +75,13 @@ sealed class RimeMessage<T>(
 
     data class InlinePreeditMessage(
         override val data: String,
+        /**
+         * 产生 [data] 的组合数据。
+         *
+         * COMPOSING_TEXT 模式下引擎不广播组合消息（正文直接写进目标编辑器），
+         * 搜索页据此还原编码的高亮区间与普通编码色。
+         */
+        val composition: CompositionProto = CompositionProto(data),
     ) : RimeMessage<String>(data) {
         override val messageType = MessageType.InlinePreedit
     }
@@ -161,7 +168,7 @@ sealed class RimeMessage<T>(
                 CommitTextMessage(params[0] as CommitProto)
 
             MessageType.InlinePreedit ->
-                InlinePreeditMessage(params[0] as String)
+                InlinePreeditMessage(params[0] as String, params[1] as CompositionProto)
 
             MessageType.Composition ->
                 CompositionMessage(params[0] as CompositionProto)

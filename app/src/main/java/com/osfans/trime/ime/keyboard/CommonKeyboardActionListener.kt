@@ -166,9 +166,15 @@ class CommonKeyboardActionListener {
                         // 读与写必须在同一个引擎操作里：维护期的假读会把“当前是中文”当成事实去取反
                         api.updateRuntimeOption(option) { !it } ?: return@launch
                         if (option == "ascii_mode" && isComposing) {
-                            api.getRawInput().takeIf { it.isNotEmpty() }?.let {
-                                service.commitText(it)
+                            if (service.isClipboardSearching) {
+                                // 搜索态编码不属于搜索框：切 ASCII 只清掉编码，
+                                // 不能把拼音原文提交进去（会闪一下并误触发搜索）。
                                 api.clearComposition()
+                            } else {
+                                api.getRawInput().takeIf { it.isNotEmpty() }?.let {
+                                    service.commitText(it)
+                                    api.clearComposition()
+                                }
                             }
                         }
                     }

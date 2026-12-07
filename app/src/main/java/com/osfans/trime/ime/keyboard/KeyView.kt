@@ -156,26 +156,45 @@ class KeyView(
             showPopupPreview(direction)
         }
 
-        onSlide = { delta, _, _ ->
+        onSlide = slide@{ delta, _, _ ->
             if (isSlideCursor) {
                 when {
                     delta > 0 -> keyboardActionListener?.onAction(KeyAction("Right"))
                     delta < 0 -> keyboardActionListener?.onAction(KeyAction("Left"))
                 }
             } else if (isSlideDelete) {
-                val ic = service.currentInputConnection
-                when {
-                    delta < 0 -> {
-                        val beforeText = ic.getTextBeforeCursor(1, 0) ?: ""
-                        if (beforeText.isNotEmpty()) {
-                            deletedTextBuffer.addFirst(beforeText.toString())
-                            ic.deleteSurroundingText(1, 0)
+                // 搜索期间按键归搜索框：滑动删除同样作用于搜索框，不能直接改目标应用。
+                if (service.isClipboardSearching) {
+                    when {
+                        delta < 0 -> {
+                            service.deleteClipboardSearchBackward()?.let {
+                                deletedTextBuffer.addFirst(it)
+                            }
+                        }
+
+                        delta > 0 -> {
+                            if (deletedTextBuffer.isNotEmpty()) {
+                                service.appendClipboardSearchText(deletedTextBuffer.removeFirst())
+                            }
                         }
                     }
+                    return@slide
+                }
+                val ic = service.currentInputConnection
+                if (ic != null) {
+                    when {
+                        delta < 0 -> {
+                            val beforeText = ic.getTextBeforeCursor(1, 0) ?: ""
+                            if (beforeText.isNotEmpty()) {
+                                deletedTextBuffer.addFirst(beforeText.toString())
+                                ic.deleteSurroundingText(1, 0)
+                            }
+                        }
 
-                    delta > 0 -> {
-                        if (deletedTextBuffer.isNotEmpty()) {
-                            ic.commitText(deletedTextBuffer.removeFirst(), 1)
+                        delta > 0 -> {
+                            if (deletedTextBuffer.isNotEmpty()) {
+                                ic.commitText(deletedTextBuffer.removeFirst(), 1)
+                            }
                         }
                     }
                 }

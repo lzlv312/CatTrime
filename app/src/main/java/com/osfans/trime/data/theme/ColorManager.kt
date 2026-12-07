@@ -35,6 +35,9 @@ object ColorManager {
     /** Lower bound for [bitmapCache] in KiB, so the background still fits on small heaps. */
     private const val MIN_BITMAP_CACHE_SIZE = 8 * 1024
 
+    /** Longest side of the thumbnail averaged from an image colour value. */
+    private const val AVERAGE_SAMPLE_SIZE = 32
+
     private lateinit var theme: Theme
     private val prefs = ThemeManager.prefs
     private var normalModeColor by prefs.normalModeColor
@@ -162,6 +165,9 @@ object ColorManager {
 
     private var bitmapCache: LruCache<String, Bitmap>? = null
 
+    /** Averaged colours of image values, keyed by resolved path; null means undecodable. */
+    private val averageColorCache = HashMap<String, Int?>()
+
     fun interface OnColorChangeListener {
         fun onColorChange(theme: Theme)
     }
@@ -265,6 +271,7 @@ object ColorManager {
     /** 每次切换主题后，都要调用此函数，初始化配色 */
     fun switchTheme(theme: Theme) {
         bitmapCache?.evictAll()
+        averageColorCache.clear()
         this.theme = theme
         val defaultScheme = colorScheme("default") ?: theme.colorSchemes.first()
         lightModeColorScheme = defaultScheme.colors["light_scheme"]?.let { colorScheme(it) }
@@ -454,6 +461,75 @@ object ColorManager {
         targetWidth: Int = 0,
         targetHeight: Int = 0,
     ): Drawable? = resolveDrawable(key, targetWidth, targetHeight)
+
+    /**
+     * 取主题键的代表纯色：纯色值原样解析；图片值则取缩略图的平均色。
+     *
+     * 键盘背景、按键背景在主题里都允许配置图片，只能铺纯色的容器（如剪贴板搜索
+     * 面板）无法直接使用图片；退回与主题无关的系统表面色又会突兀，因此用图片自身
+     * 的平均色调补齐，颜色仍随主题与配色方案变化。
+     */
+    @ColorInt
+    fun getColorOrAverage(key: String): Int? {
+        val value =
+            try {
+                resolveValue(key) { it }
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        if (SUPPORTED_IMG_FORMATS.none { value.endsWith(it) }) {
+            return runCatching { ColorUtils.parseColor(value) }.getOrNull()
+        }
+        return averageColor(resolveImageFilePath(value))
+    }
+
+    private fun averageColor(path: String): Int? {
+        if (averageColorCache.containsKey(path)) return averageColorCache[path]
+        val color = decodeAverageColor(path)
+        averageColorCache[path] = color
+        return color
+    }
+
+    /** Averages [path] at thumbnail size; transparent pixels are skipped. */
+    private fun decodeAverageColor(path: String): Int? {
+        val file = File(path)
+        if (!file.isFile) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val srcWidth = bounds.outWidth
+        val srcHeight = bounds.outHeight
+        if (srcWidth <= 0 || srcHeight <= 0) return null
+        val options =
+            BitmapFactory.Options().apply {
+                inSampleSize =
+                    BitmapSampling.calculateSampleSize(
+                        srcWidth,
+                        srcHeight,
+                        AVERAGE_SAMPLE_SIZE,
+                        AVERAGE_SAMPLE_SIZE,
+                    )
+            }
+        val bitmap =
+            runCatching { BitmapFactory.decodeFile(file.path, options) }.getOrNull()
+                ?: return null
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        bitmap.recycle()
+        var red = 0L
+        var green = 0L
+        var blue = 0L
+        var weight = 0L
+        for (pixel in pixels) {
+            val alpha = pixel ushr 24
+            if (alpha == 0) continue
+            red += ((pixel shr 16) and 0xFF) * alpha
+            green += ((pixel shr 8) and 0xFF) * alpha
+            blue += (pixel and 0xFF) * alpha
+            weight += alpha
+        }
+        if (weight == 0L) return null
+        return Color.rgb((red / weight).toInt(), (green / weight).toInt(), (blue / weight).toInt())
+    }
 
     fun getDecorDrawable(
         colorKey: String,

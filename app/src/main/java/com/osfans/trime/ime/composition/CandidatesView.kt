@@ -194,6 +194,15 @@ class CandidatesView(
     private fun evaluateVisibility(): Boolean = !composition.preedit.isNullOrEmpty() ||
         candidates.candidates.isNotEmpty()
 
+    /** 剪贴板搜索页占据键盘上方时，悬浮候选窗口必须让位（候选仍在工具栏里显示）。 */
+    fun setHiddenForSearch(hidden: Boolean) {
+        if (hiddenForSearch == hidden) return
+        hiddenForSearch = hidden
+        updateUi()
+    }
+
+    private var hiddenForSearch = false
+
     private fun updateUi() {
         applyPreeditPosition()
         preeditUi.update(composition)
@@ -206,7 +215,7 @@ class CandidatesView(
         // the candidate layout is queried natively with the page itself
         candidatesUi.update(candidates, layout, usableRowWidth().toInt())
         updatePaginationIndicator(candidates, showIndicator, arrowsInHeader = horizontal)
-        visibility = if (evaluateVisibility()) {
+        visibility = if (!hiddenForSearch && evaluateVisibility()) {
             VISIBLE
         } else {
             // RecyclerView won't update its items when ancestor view is GONE
