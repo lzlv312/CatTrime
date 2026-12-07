@@ -28,20 +28,24 @@ constructor(
         val x = event.x
         val y = event.y
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
+            // 按下后允许继续拖动微调：松手时按最后停留的位置移动 Rime 光标，
+            // 只点不拖也能用，避免必须一次点准。
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 val textString = text.toString()
-                lastTapOffset = MathUtils.clamp(
+                val offset = MathUtils.clamp(
                     getOffsetForPosition(x, y),
                     0,
                     textString.length,
                 )
-                val bytes = textString.substring(0, lastTapOffset).toByteArray()
-                newCursorPos = bytes.size
+                if (offset != lastTapOffset) {
+                    lastTapOffset = offset
+                    newCursorPos = textString.substring(0, offset).toByteArray().size
+                }
                 return true
             }
 
             MotionEvent.ACTION_UP -> {
-                onMoveCursor?.invoke(newCursorPos)
+                if (newCursorPos >= 0) onMoveCursor?.invoke(newCursorPos)
                 lastTapOffset = -1
                 newCursorPos = -1
                 return true

@@ -78,6 +78,11 @@ class PreeditDelegate : InputBroadcastReceiver {
                 }
             },
         )
+        // 预编辑宽度随编码内容变化，而打字当下读到的还是上一帧的尺寸：
+        // 布局完成后同步一次触摸转发窗口，否则首次弹出和继续输入时点不准。
+        ui.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (ui.visible) touchEventReceiverWindow.show()
+        }
     }
 
     override fun onCompositionUpdate(data: CompositionProto) {
