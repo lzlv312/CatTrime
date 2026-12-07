@@ -509,10 +509,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private fun handleReturnKey() {
         val info = currentInputEditorInfo
         val action = EditorEnterAction.resolve(info.inputType, info.imeOptions, info.actionId, info.actionLabel)
-        if (action == null) {
+        val ic = currentInputConnection
+        if (action == null || ic == null) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         } else {
-            currentInputConnection.performEditorAction(action)
+            ic.performEditorAction(action)
         }
     }
 
