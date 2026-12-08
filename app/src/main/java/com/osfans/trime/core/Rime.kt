@@ -455,7 +455,7 @@ class Rime :
         status.isAsciiMode -> "En"
 
         status.schemaName.isNotEmpty() && !status.schemaName.startsWith('.') ->
-            status.schemaName.take(2)
+            status.schemaName
 
         else -> ""
     }
