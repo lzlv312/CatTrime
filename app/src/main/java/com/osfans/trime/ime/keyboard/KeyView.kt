@@ -280,12 +280,7 @@ class KeyView(
     private fun showPopupPreview(behavior: KeyBehavior = KeyBehavior.CLICK) {
         if (!keyboardView.popupOnKeyPress) return
         key.getPreviewText(behavior).takeIf { it.isNotEmpty() }?.let { previewText ->
-            val context = if (previewText.isIconFont) {
-                previewText
-            } else {
-                String(Character.toChars(previewText.codePointAt(0)))
-            }
-            popup.listener.onPopupAction(PopupAction.PreviewAction(id, context, bounds))
+            popup.listener.onPopupAction(PopupAction.PreviewAction(id, previewText, bounds))
         }
     }
 

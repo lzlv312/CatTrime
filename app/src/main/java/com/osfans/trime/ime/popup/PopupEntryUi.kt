@@ -36,6 +36,8 @@ class PopupEntryUi(override val ctx: Context, private val theme: Theme, keyHeigh
 
     val textView = view(::AutoScaleTextView) {
         scaleMode = AutoScaleTextView.Mode.Proportional
+        // 与弹出键盘一致：长文本先折行，整块仍放不下才缩放。
+        wrapBeforeScale = true
         textSize = theme.generalStyle.popupTextSize
         gravity = gravityCenter
         setTextColor(ColorManager.getColor("popup_text_color"))

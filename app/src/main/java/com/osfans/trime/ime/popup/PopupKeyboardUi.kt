@@ -70,7 +70,10 @@ class PopupKeyboardUi(
 
         val textView = view(::AutoScaleTextView) {
             scaleMode = AutoScaleTextView.Mode.Proportional
+            // 长动作标签先把格子折满，整块仍放不下才缩放。
+            wrapBeforeScale = true
             textSize = theme.generalStyle.popupTextSize
+            gravity = gravityCenter
             setTextColor(ColorManager.getColor("popup_text_color"))
             typeface = FontManager.getTypeface("POPUP_FONT")
         }
