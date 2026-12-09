@@ -7,6 +7,7 @@ package com.osfans.trime.ime.window
 
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.transition.Transition
 import androidx.transition.TransitionManager
@@ -31,12 +32,18 @@ class BoardWindowManager {
     private var currentWindow: BoardWindow? = null
     private var currentView: View? = null
 
+    private companion object {
+        const val WINDOW_SWITCH_DURATION = 100L
+    }
+
+    /** 进场与退场放在同一个 transition 里；两端都为空时直接换视图，不做过渡。 */
     private fun prepareAnimation(
         exitAnimation: Transition?,
         enterAnimation: Transition?,
         remove: View,
         add: View,
     ) {
+        if (exitAnimation == null && enterAnimation == null) return
         enterAnimation?.addTarget(add)
         exitAnimation?.addTarget(remove)
         TransitionManager.beginDelayedTransition(
@@ -44,9 +51,35 @@ class BoardWindowManager {
             TransitionSet().apply {
                 enterAnimation?.let { addTransition(it) }
                 exitAnimation?.let { addTransition(it) }
-                duration = 100
+                duration = WINDOW_SWITCH_DURATION
             },
         )
+    }
+
+    /** 清掉上一次切换可能留下的、动画尚未结束的旧视图，避免它们垫在下面越积越多。 */
+    private fun pruneStaleViews(keep: View?) {
+        for (i in view.childCount - 1 downTo 0) {
+            val child = view.getChildAt(i)
+            if (child !== keep) view.removeViewAt(i)
+        }
+    }
+
+    /** 挂载前先脱离旧父容器（缓存的窗口视图重挂时可能仍挂在别处），避免 child 已有 parent 的崩溃。 */
+    private fun attachWindowView(child: View) {
+        (child.parent as? ViewGroup)?.removeView(child)
+        view.apply { add(child, lParams(matchParent, matchParent)) }
+    }
+
+    /**
+     * 进场动画期间旧视图留在原位垫底，动画结束后再摘掉。
+     *
+     * 若像以前那样先 remove 再走 transition，旧视图会被画成半透明幽灵叠加在
+     * 新视图上方（旧键盘的候选文字看起来就是一层残影）。
+     */
+    private fun removeViewAfterEnterAnimation(target: View) {
+        view.postDelayed({
+            if (target.parent === view && target !== currentView) view.removeView(target)
+        }, WINDOW_SWITCH_DURATION + 50L)
     }
 
     fun <R> cacheResidentWindow(
@@ -84,17 +117,11 @@ class BoardWindowManager {
                 Timber.e(e, "Failed to create the view of $window, staying on $currentWindow")
                 return
             }
-        if (currentWindow != null) {
-            val oldWindow = currentWindow!!
-            val oldView = currentView!!
-            prepareAnimation(
-                oldWindow.exitAnimation(window),
-                window.enterAnimation(oldWindow),
-                oldView,
-                newView,
-            )
+        val oldWindow = currentWindow
+        val oldView = currentView
+        val enterAnimation = oldWindow?.let { window.enterAnimation(it) }
+        if (oldWindow != null && oldView != null) {
             oldWindow.onDetached()
-            view.removeView(oldView)
             broadcaster.onWindowDetached(oldWindow)
             Timber.d("Detach $oldWindow")
             if (oldWindow !is ResidentWindow) {
@@ -104,7 +131,33 @@ class BoardWindowManager {
         if (window is ResidentWindow) {
             window.beforeAttached()
         }
-        view.apply { add(newView, lParams(matchParent, matchParent)) }
+        if (oldWindow != null && oldView != null) {
+            pruneStaleViews(keep = oldView)
+            if (window.holdPreviousWindowOnEnter && enterAnimation != null) {
+                // 候选面板滑入：旧键盘留在原位垫底，动画结束后再摘。
+                // 先摘再过渡的话，旧键盘会被画成半透明幽灵叠在面板上。
+                enterAnimation.addTarget(newView)
+                TransitionManager.beginDelayedTransition(
+                    view,
+                    TransitionSet().apply {
+                        addTransition(enterAnimation)
+                        duration = WINDOW_SWITCH_DURATION
+                    },
+                )
+                newView.visibility = View.INVISIBLE
+                attachWindowView(newView)
+                newView.visibility = View.VISIBLE
+                removeViewAfterEnterAnimation(oldView)
+            } else {
+                // 其余窗口一次性切换；动效两端为空时 prepareAnimation 直接返回，即瞬时替换
+                prepareAnimation(oldWindow.exitAnimation(window), enterAnimation, oldView, newView)
+                view.removeView(oldView)
+                attachWindowView(newView)
+            }
+        } else {
+            pruneStaleViews(keep = null)
+            attachWindowView(newView)
+        }
         currentView = newView
         currentWindow = window
         Timber.d("Attach $window")

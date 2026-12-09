@@ -41,6 +41,9 @@ import kotlin.math.max
 abstract class BaseUnrolledCandidateWindow :
     BoardWindow.NoBarBoardWindow(),
     InputBroadcastReceiver {
+    // 候选面板从键盘上方滑入：旧键盘垫底直到动画结束，避免空档或幽灵残影
+    override val holdPreviousWindowOnEnter: Boolean get() = true
+
     protected val service: TrimeInputMethodService by di.instance()
     protected val rime: RimeSession by di.instance()
     protected val theme: Theme by di.instance()

@@ -12,6 +12,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
+import androidx.transition.Transition
 import com.osfans.trime.R
 import com.osfans.trime.core.CompositionProto
 import com.osfans.trime.core.RimeMessage
@@ -724,6 +725,17 @@ class KeyboardWindow :
         }
         currentKeyboardView?.invalidateAllKeys()
     }
+
+    /**
+     * 键盘始终在它该在的位置直接出现，不做滑入。
+     *
+     * 面板窗口的退场动画会把面板从键盘区域移走；键盘若同时从上方滑下来，
+     * 视觉上就是整块键位被拉起再落下。键盘不动、只让面板离场，切换才平滑。
+     */
+    override fun enterAnimation(lastWindow: BoardWindow): Transition? = null
+
+    /** 键盘被栏式页面替换时直接消失：旧键盘做退场动画会叠在新页面上成为残影。 */
+    override fun exitAnimation(nextWindow: BoardWindow): Transition? = null
 
     override fun onAttached() {
         attachNavBar()
