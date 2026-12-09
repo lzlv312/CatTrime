@@ -101,6 +101,9 @@ class Rime :
     private var lastAsciiTipsText = ""
     private var pagingMode = false
 
+    /** 候选栏自由滚动时按高亮位置取整页窗口；其余候选样式保持从第 0 条开始的原有行为。 */
+    private var candidateWindowing = false
+
     init {
         if (lifecycle.currentState != RimeLifecycle.State.STOPPED) {
             throw IllegalStateException("Rime has already been created!")
@@ -423,6 +426,11 @@ class Rime :
         emitResponse()
     }
 
+    // 与 pagingMode 一样只在 rime 线程读写：emitResponse 在 withRimeContext 里取值
+    override suspend fun setCandidateWindowingMode(enabled: Boolean) = withRimeContext {
+        candidateWindowing = enabled
+    }
+
     private fun startRime(fullCheck: Boolean) {
         DataManager.sync()
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
@@ -461,7 +469,7 @@ class Rime :
     }
 
     private fun emitResponse(commit: CommitProto? = null) {
-        val response = getRimeResponse(pagingMode)
+        val response = getRimeResponse(pagingMode, candidateWindowing)
         handleRimeMessage(4, arrayOf(commit ?: response.commit))
         handlePreedit(response.composition)
         if (response.composition.length <= 0 && lastAsciiTipsText != asciiTipsText(response.status)) {
@@ -777,7 +785,10 @@ class Rime :
         ): Array<CandidateProto>
 
         @JvmStatic
-        external fun getRimeResponse(pagingMode: Boolean): RimeResponse
+        external fun getRimeResponse(
+            pagingMode: Boolean,
+            candidateWindowing: Boolean,
+        ): RimeResponse
 
         @JvmStatic
         fun handleRimeMessage(

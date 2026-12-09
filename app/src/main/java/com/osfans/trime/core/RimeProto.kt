@@ -103,10 +103,16 @@ sealed interface Candidates {
         override fun toString(): String = "Paged(hasPrevPage=$hasPrevPage, hasNextPage=$hasNextPage, isHorizontalLayout=$isHorizontalLayout, highlighted=$highlighted, candidatesCount=${candidates.size})"
     }
 
-    /** Bulk list: [total] is the candidate count, or -1 if unknown */
+    /**
+     * Bulk list: [total] is the candidate count, or -1 if unknown;
+     * [start] is the global index of [candidates] first item;
+     * [pageSize] is the engine's `menu/page_size`, 0 when there is no menu.
+     */
     data class Bulk(
         val total: Int = -1,
+        val start: Int = 0,
         override val highlighted: Int = 0,
+        val pageSize: Int = 0,
         override val candidates: Array<CandidateProto> = arrayOf(),
     ) : Candidates {
         override fun equals(other: Any?): Boolean {
@@ -116,7 +122,9 @@ sealed interface Candidates {
             other as Bulk
 
             if (total != other.total) return false
+            if (start != other.start) return false
             if (highlighted != other.highlighted) return false
+            if (pageSize != other.pageSize) return false
             if (!candidates.contentEquals(other.candidates)) return false
 
             return true
@@ -124,12 +132,14 @@ sealed interface Candidates {
 
         override fun hashCode(): Int {
             var result = total
+            result = 31 * result + start
             result = 31 * result + highlighted
+            result = 31 * result + pageSize
             result = 31 * result + candidates.contentHashCode()
             return result
         }
 
-        override fun toString(): String = "Bulk(total=$total, highlighted=$highlighted, candidatesCount=${candidates.size})"
+        override fun toString(): String = "Bulk(total=$total, start=$start, highlighted=$highlighted, pageSize=$pageSize, candidatesCount=${candidates.size})"
     }
 }
 

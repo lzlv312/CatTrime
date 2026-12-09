@@ -37,9 +37,30 @@ open class PagingCandidateViewAdapter(
     var highlightedIndex: Int = -1
         private set
 
-    fun refreshWith(offset: Int, highlightedIndex: Int) {
+    /** 只记录起点与高亮，不触发刷新；供面板首次加载前播种。 */
+    fun preset(
+        offset: Int,
+        highlightedIndex: Int,
+    ) {
         this.offset = offset
         this.highlightedIndex = highlightedIndex
+    }
+
+    /** 只更新高亮位置：重绑受影响的两个条目，不重新加载数据。 */
+    fun updateHighlight(highlightedIndex: Int) {
+        if (highlightedIndex == this.highlightedIndex) return
+        val previous = this.highlightedIndex - offset
+        this.highlightedIndex = highlightedIndex
+        val current = highlightedIndex - offset
+        if (previous in 0 until itemCount) notifyItemChanged(previous)
+        if (current in 0 until itemCount) notifyItemChanged(current)
+    }
+
+    fun refreshWith(
+        offset: Int,
+        highlightedIndex: Int,
+    ) {
+        preset(offset, highlightedIndex)
         refresh()
     }
 

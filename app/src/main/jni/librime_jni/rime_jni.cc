@@ -189,13 +189,37 @@ class Rime {
     return std::move(result);
   }
 
-  std::tuple<int, int, std::vector<CandidateProto>> getBulkCandidates() {
-    constexpr int limit = 16;
-    auto list = getCandidates(0, limit);
-    // use -1 to indicate it's not sure how many candidates now
-    auto size = list.size() < limit ? list.size() : -1;
+  std::tuple<int, int, int, std::vector<CandidateProto>> getBulkCandidates(
+      bool windowing, int page_size) {
+    // 窗口按 24 条预取；分页比窗口还大时放大到一页，保证分页第一条一定落在
+    // 窗口内，候选栏才能对齐到分页起点
+    const int limit = page_size > 24 ? page_size : 24;
     auto highlighted = rime_get_highlighted_candidate_index(session());
-    return std::make_tuple(size, highlighted, std::move(list));
+    // 自由滚动模式只展示高亮所在的预取窗口：选中项永远不会掉出候选栏，高亮越过
+    // 窗口边界时才整窗滑动，避免每移动一格都重新排版整行候选。其余候选样式
+    // 仍从第 0 条开始，保持原有行为。
+    int start = windowing && highlighted > 0 ? highlighted / limit * limit : 0;
+    // 窗口按 24 对齐时，分页起点可能落在窗口外面：把窗口向前扩到分页起点
+    if (windowing && page_size > 0 && page_size <= limit) {
+      int page_start = highlighted / page_size * page_size;
+      if (page_start < start) {
+        start = page_start;
+      }
+    }
+    // fetch one extra candidate to tell "exactly limit" from "more than limit"
+    auto list = getCandidates(start, limit + 1);
+    // 高亮索引可能停留在已失效的旧菜单末尾，窗口取空时退回第一页
+    if (start > 0 && list.empty()) {
+      start = 0;
+      list = getCandidates(0, limit + 1);
+    }
+    bool has_more = list.size() > static_cast<size_t>(limit);
+    if (has_more) {
+      list.resize(limit);
+    }
+    // -1 means there are more candidates than we know about
+    auto size = has_more ? -1 : start + static_cast<int>(list.size());
+    return std::make_tuple(size, start, highlighted, std::move(list));
   }
 
   void exit() {
@@ -438,7 +462,8 @@ Java_com_osfans_trime_core_Rime_getRimeCandidates(JNIEnv *env, jclass clazz,
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv *env, jclass clazz,
-                                                jboolean paging_mode) {
+                                                jboolean paging_mode,
+                                                jboolean candidate_windowing) {
   auto commit = Rime::Instance().commit();
   // the menu is only needed in paging mode, otherwise its candidates would be
   // duplicated by the bulk candidates query below
@@ -459,12 +484,13 @@ Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv *env, jclass clazz,
     jCandidates =
         rimeCandidatesPagedToJObject(env, context->menu, is_horizontal_layout);
   } else {
-    auto [size, highlighted, list] = Rime::Instance().getBulkCandidates();
+    auto [size, start, highlighted, list] = Rime::Instance().getBulkCandidates(
+        candidate_windowing, context->pageSize);
     auto jList =
         JRef<jobjectArray>(env, rimeCandidateListToJObjectArray(env, list));
     jCandidates =
         env->NewObject(GlobalRef->CandidatesBulk, GlobalRef->CandidatesBulkInit,
-                       size, highlighted, *jList);
+                       size, start, highlighted, context->pageSize, *jList);
   }
   return rimeResponseToJObject(env, jCommit, jComposition, jCandidates,
                                jStatus);
