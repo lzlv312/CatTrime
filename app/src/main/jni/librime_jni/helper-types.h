@@ -79,6 +79,8 @@ class ContextProto {
   MenuProto menu;
   std::string input;
   int caretPos = 0;
+  // 分页大小与是否携带菜单无关：批量候选不带菜单，但候选栏要靠它算出分页起点
+  int pageSize = 0;
 
   ContextProto() = default;
 
@@ -86,6 +88,7 @@ class ContextProto {
                bool includeMenu = true) {
     this->input = input;
     this->caretPos = caretPos;
+    this->pageSize = context->menu.page_size;
     if (context->composition.length > 0) {
       auto& c = context->composition;
       auto t = c.preedit;

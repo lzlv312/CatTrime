@@ -189,13 +189,62 @@ class Rime {
     return std::move(result);
   }
 
-  std::tuple<int, int, std::vector<CandidateProto>> getBulkCandidates() {
-    constexpr int limit = 16;
-    auto list = getCandidates(0, limit);
-    // use -1 to indicate it's not sure how many candidates now
-    auto size = list.size() < limit ? list.size() : -1;
+  std::tuple<int, int, int, std::vector<CandidateProto>> getBulkCandidates(
+      bool windowing, int page_size, int prefetch_span) {
+    // 导航窗口按 24 条预取；分页比窗口还大时放大到一页，保证分页第一条一定落在
+    // 窗口内，候选栏才能对齐到分页起点
+    const int window = page_size > 24 ? page_size : 24;
     auto highlighted = rime_get_highlighted_candidate_index(session());
-    return std::make_tuple(size, highlighted, std::move(list));
+    // 输入变化即打字。快照在所有模式下都更新，避免切换候选样式后误判
+    const bool typing = isTypingInput();
+    int limit;
+    int start = 0;
+    if (!windowing) {
+      // 填充样式不滚动：取「一页候选」与「每行最大候选词数」中较大者，够铺满
+      // 一行即可。条数不随输入变化，翻页或移动高亮不会改变候选栏条数
+      limit = page_size > prefetch_span ? page_size : prefetch_span;
+      if (limit <= 0) {
+        limit = window;
+      }
+    } else {
+      // 自由滚动才需要整窗候选：打字时只取一页加一行缓冲，不逐键生成整窗，
+      // 缓冲给手指拖动时的异步补取留出落地时间；方向键和翻页不改输入，仍按
+      // 导航窗口整窗取数
+      limit = window;
+      if (typing && prefetch_span > 0 && page_size > 0) {
+        const int typed = page_size + prefetch_span;
+        if (typed < limit) {
+          limit = typed;
+        }
+      }
+      if (typing) {
+        // 打字时高亮落在首个候选附近，窗口直接对齐分页起点
+        start = page_size > 0 ? highlighted / page_size * page_size : 0;
+      } else {
+        start = highlighted > 0 ? highlighted / window * window : 0;
+        // 窗口按 24 对齐时，分页起点可能落在窗口外面：把窗口向前扩到分页起点
+        if (page_size > 0 && page_size <= window) {
+          int page_start = highlighted / page_size * page_size;
+          if (page_start < start) {
+            start = page_start;
+          }
+        }
+      }
+    }
+    // fetch one extra candidate to tell "exactly limit" from "more than limit"
+    auto list = getCandidates(start, limit + 1);
+    // 高亮索引可能停留在已失效的旧菜单末尾，窗口取空时退回第一页
+    if (start > 0 && list.empty()) {
+      start = 0;
+      list = getCandidates(0, limit + 1);
+    }
+    bool has_more = list.size() > static_cast<size_t>(limit);
+    if (has_more) {
+      list.resize(limit);
+    }
+    // -1 means there are more candidates than we know about
+    auto size = has_more ? -1 : start + static_cast<int>(list.size());
+    return std::make_tuple(size, start, highlighted, std::move(list));
   }
 
   void exit() {
@@ -213,6 +262,17 @@ class Rime {
  private:
   RimeApi *rime;
   std::shared_ptr<SessionHolder> session_;
+  // 上次批量取候选时的输入串，用于区分「打字推进了候选菜单」和「只移动了高亮」
+  std::string last_input_;
+
+  // 输入串是否刚刚变化过：打字会重建候选菜单，方向键和翻页只移动高亮。
+  // 用输入串判别，导航事件不会被误判成打字，真正的输入变化也不会漏掉
+  bool isTypingInput() {
+    auto input = rawInput();
+    bool typing = input != last_input_;
+    last_input_ = std::move(input);
+    return typing;
+  }
 
   RimeSessionId session(bool requestNewSession = true) {
     if (!session_ && requestNewSession) {
@@ -438,7 +498,9 @@ Java_com_osfans_trime_core_Rime_getRimeCandidates(JNIEnv *env, jclass clazz,
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv *env, jclass clazz,
-                                                jboolean paging_mode) {
+                                                jboolean paging_mode,
+                                                jboolean candidate_windowing,
+                                                jint prefetch_span) {
   auto commit = Rime::Instance().commit();
   // the menu is only needed in paging mode, otherwise its candidates would be
   // duplicated by the bulk candidates query below
@@ -459,12 +521,13 @@ Java_com_osfans_trime_core_Rime_getRimeResponse(JNIEnv *env, jclass clazz,
     jCandidates =
         rimeCandidatesPagedToJObject(env, context->menu, is_horizontal_layout);
   } else {
-    auto [size, highlighted, list] = Rime::Instance().getBulkCandidates();
+    auto [size, start, highlighted, list] = Rime::Instance().getBulkCandidates(
+        candidate_windowing, context->pageSize, prefetch_span);
     auto jList =
         JRef<jobjectArray>(env, rimeCandidateListToJObjectArray(env, list));
     jCandidates =
         env->NewObject(GlobalRef->CandidatesBulk, GlobalRef->CandidatesBulkInit,
-                       size, highlighted, *jList);
+                       size, start, highlighted, context->pageSize, *jList);
   }
   return rimeResponseToJObject(env, jCommit, jComposition, jCandidates,
                                jStatus);

@@ -159,4 +159,16 @@ interface RimeApi {
     suspend fun endLiquidAsciiLease(): Boolean
 
     suspend fun setCandidatePagingMode(enabled: Boolean)
+
+    /**
+     * 候选栏是否按高亮位置做整页窗口化。只有自由滚动模式需要；
+     * 关闭时批量候选始终从第 0 条开始，保持原有填充模式的行为。
+     */
+    suspend fun setCandidateWindowingMode(enabled: Boolean)
+
+    /**
+     * 打字时的取数基准（应用「每行最大候选词数」，0 表示不启用按需取数）。
+     * 打字只按一屏加缓冲取候选，方向键和翻页仍按导航窗口取整窗。
+     */
+    suspend fun setCandidatePrefetchSpan(span: Int)
 }

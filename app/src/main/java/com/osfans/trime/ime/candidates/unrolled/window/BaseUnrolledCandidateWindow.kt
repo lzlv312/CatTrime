@@ -81,7 +81,7 @@ abstract class BaseUnrolledCandidateWindow :
     abstract val adapter: PagingCandidateViewAdapter
     abstract val layoutManager: RecyclerView.LayoutManager
 
-    private var offsetJob: Job? = null
+    private var refreshJob: Job? = null
 
     private val candidatesPager by lazy {
         Pager(
@@ -103,18 +103,37 @@ abstract class BaseUnrolledCandidateWindow :
 
     override fun onAttached() {
         lifecycleCoroutineScope = candidateLayout.findViewTreeLifecycleOwner()!!.lifecycleScope
+        // 面板接管断点之后的候选：候选栏裁到断点，避免同一候选上下重复出现
+        compactCandidate.setUnrolledActive(true)
         bar.unrollButtonStateMachine.push(UnrollButtonStateMachine.TransitionEvent.UnrolledCandidatesAttached)
-        offsetJob =
+        // 打开面板时按候选栏当前的展开起点播种；之后固定起点，不再跟随候选栏滚动，
+        // 避免滚动或打字回滚把面板内容带着来回跳。面板使用全局下标，窗口起点要加回来。
+        if (compactCandidate.isCandidateMenuEmpty) {
+            // 打开瞬间候选被清空：等这轮挂载走完再切回键盘窗口
+            candidateLayout.post { windowManager.attachWindow(KeyboardWindow) }
+        } else {
+            adapter.preset(
+                offset = compactCandidate.globalUnrollOffset(),
+                highlightedIndex = compactCandidate.highlightedIndex,
+            )
+        }
+        refreshJob =
             lifecycleCoroutineScope.launch {
-                compactCandidate.unrolledCandidateOffset.collect {
-                    if (it <= 0) {
+                compactCandidate.unrolledRefresh.collect { reset ->
+                    // 判空要看引擎菜单而不是候选栏：面板打开期间候选栏可能被裁空
+                    if (compactCandidate.isCandidateMenuEmpty) {
                         windowManager.attachWindow(KeyboardWindow)
-                    } else {
+                    } else if (reset) {
+                        // 整组候选换了：从冻结的候选栏断点重新加载，断点之前的候选
+                        // 仍由候选栏展示，面板不重复
                         candidateLayout.resetPosition()
                         adapter.refreshWith(
-                            offset = it,
-                            highlightedIndex = compactCandidate.adapter.highlightedIdx,
+                            offset = compactCandidate.globalUnrollOffset(),
+                            highlightedIndex = compactCandidate.highlightedIndex,
                         )
+                    } else {
+                        // 只是高亮变了：保持面板当前位置，只重绑受影响的条目
+                        adapter.updateHighlight(compactCandidate.highlightedIndex)
                     }
                 }
             }
@@ -139,12 +158,12 @@ abstract class BaseUnrolledCandidateWindow :
     }
 
     override fun onDetached() {
+        compactCandidate.setUnrolledActive(false)
         bar.unrollButtonStateMachine.push(
             UnrollButtonStateMachine.TransitionEvent.UnrolledCandidatesDetached,
-            UnrollButtonStateMachine.BooleanKey.UnrolledCandidatesEmpty to
-                (compactCandidate.adapter.total == adapter.offset),
+            UnrollButtonStateMachine.BooleanKey.UnrolledCandidatesEmpty to compactCandidate.isUnrolledEmpty(),
         )
-        offsetJob?.cancel()
+        refreshJob?.cancel()
         candidatesSubmitJob?.cancel()
     }
 }

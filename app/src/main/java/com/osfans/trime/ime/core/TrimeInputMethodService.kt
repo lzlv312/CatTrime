@@ -126,6 +126,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.hideKeySymbol,
         prefs.keyboard.hideKeyHint,
         prefs.keyboard.hideInputBar,
+        // 候选样式决定候选栏用横向滚动还是 flex 换行，布局管理器在构造期选定，切换后重建输入视图
+        prefs.keyboard.horizontalCandidateMode,
         prefs.advanced.ignoreSystemGestureInsets,
     )
 

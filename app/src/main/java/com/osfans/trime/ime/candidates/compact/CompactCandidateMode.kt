@@ -14,4 +14,5 @@ enum class CompactCandidateMode(
     NEVER_FILL(R.string.horizontal_candidate_never_fill),
     AUTO_FILL(R.string.horizontal_candidate_auto_fill),
     ALWAYS_FILL(R.string.horizontal_candidate_always_fill),
+    FREE_SCROLL(R.string.horizontal_candidate_free_scroll),
 }

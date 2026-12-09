@@ -20,6 +20,8 @@ import splitties.views.dsl.core.wrapContent
 
 open class CompactCandidateViewAdapter(
     val theme: Theme,
+    /** 条目在 flex 布局里的收缩系数：自由滚动禁止收缩，其余样式保留默认收缩。 */
+    private val itemFlexShrink: Float = 0f,
 ) : BaseQuickAdapter<CandidateProto, CandidateViewHolder>() {
     init {
         setHasStableIds(true)
@@ -48,10 +50,24 @@ open class CompactCandidateViewAdapter(
         data: Array<CandidateProto>,
         total: Int,
         highlightedIndex: Int,
+        onCommitted: Runnable? = null,
     ) {
-        super.submitList(data.toList(), null)
+        super.submitList(data.toList(), onCommitted)
         this.total = total
         this.highlightedIdx = highlightedIndex
+    }
+
+    /** 只更新候选总数与高亮位置：仅重绑受影响的两个条目，避免整列表重新提交。 */
+    fun updateHighlight(
+        total: Int,
+        highlightedIndex: Int,
+    ) {
+        this.total = total
+        if (highlightedIndex == highlightedIdx) return
+        val previous = highlightedIdx
+        highlightedIdx = highlightedIndex
+        if (previous in items.indices) notifyItemChanged(previous)
+        if (highlightedIndex in items.indices) notifyItemChanged(highlightedIndex)
     }
 
     override fun onCreateViewHolder(
@@ -62,7 +78,14 @@ open class CompactCandidateViewAdapter(
         val ui = CandidateItemUi(context, theme)
         ui.root.apply {
             minimumWidth = dp(40)
-            layoutParams = FlexboxLayoutManager.LayoutParams(wrapContent, matchParent)
+            layoutParams =
+                FlexboxLayoutManager.LayoutParams(wrapContent, matchParent).apply {
+                    // 自由滚动时禁止收缩：flex 默认 flexShrink=1，会把超出宽度的整行
+                    // 候选按比例压进容器，候选被压扁、文字缩到看不见，且永远没有溢出，
+                    // 横向滚动随之失效。填充样式保留默认收缩，交给 AutoScaleTextView
+                    // 在条目内缩放。
+                    flexShrink = itemFlexShrink
+                }
         }
         return CandidateViewHolder(ui)
     }
